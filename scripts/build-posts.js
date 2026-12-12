@@ -36,22 +36,23 @@ export function renderPostTemplate({
   description,
   contentHtml,
   slug,
-  author = 'Chris Borkert',
+  author = '',
   domain = 'https://borkert.dev'
 }) {
   const canonicalUrl = `${domain}/posts/${slug}.html`;
   const safeTitle = escapeHtml(title);
   const safeDescription = escapeHtml(description);
-  const safeAuthor = escapeHtml(author);
+  const safeAuthor = author ? escapeHtml(author) : '';
+  const pageTitle = safeAuthor ? `${safeTitle} · ${safeAuthor}` : `${safeTitle} · borkert.dev`;
+  const authorMetaTag = safeAuthor ? `\n  <meta name="author" content="${safeAuthor}">` : '';
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${safeTitle} — ${safeAuthor}</title>
-  <meta name="description" content="${safeDescription}">
-  <meta name="author" content="${safeAuthor}">
+  <title>${pageTitle}</title>
+  <meta name="description" content="${safeDescription}">${authorMetaTag}
   <link rel="canonical" href="${canonicalUrl}">
 
   <!-- Open Graph -->
@@ -100,7 +101,7 @@ export function renderPostTemplate({
     <footer class="vbg-footer">
       <div class="site-footer-brand">
         <span class="site-logo-mark" aria-hidden="true">▲</span>
-        <span>${safeAuthor} · <a href="https://github.com/digplan">github.com/digplan</a> · <a href="mailto:chris@borkert.dev">chris@borkert.dev</a></span>
+        <span>${safeAuthor ? `${safeAuthor} · ` : ''}<a href="https://github.com/digplan">github.com/digplan</a></span>
       </div>
       <div>
         <a href="/" class="site-link-mono">borkert.dev</a>
@@ -139,7 +140,7 @@ export function buildPost(inputPath, options = {}) {
     description: parsed.description,
     contentHtml: parsed.contentHtml,
     slug,
-    author: parsed.frontmatter.author || 'Chris Borkert',
+    author: parsed.frontmatter.author || '',
     domain: options.domain || 'https://borkert.dev'
   });
 
@@ -185,9 +186,16 @@ export function syncSitemap(builtPosts, options = {}) {
   if (!fs.existsSync(sitemapPath)) return;
 
   const today = new Date().toISOString().split('T')[0];
-  const postUrls = builtPosts.map(p => `https://borkert.dev/posts/${p.slug}.html`);
-
   let currentSitemap = fs.readFileSync(sitemapPath, 'utf-8');
+
+  // Prune any /posts/<slug>.html entries whose HTML file no longer exists in posts/
+  currentSitemap = currentSitemap.replace(
+    /[ \t]*<url>\s*<loc>https:\/\/borkert\.dev\/posts\/([^<]+)<\/loc>[\s\S]*?<\/url>\n?/g,
+    (block, postFilename) => {
+      const postDiskPath = path.join(POSTS_DIR, postFilename);
+      return fs.existsSync(postDiskPath) ? block : '';
+    }
+  );
 
   for (const post of builtPosts) {
     const loc = `https://borkert.dev/posts/${post.slug}.html`;

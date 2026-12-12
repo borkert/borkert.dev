@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beating 560M-Class Embedding Models with a 38M Domain Encoder and uint64 Bitmaps · borkert.dev</title>
+  <meta name="description" content="On 51,634 U.S. Code sections and 800 held-out queries, a 38.1M domain-tuned encoder beats 568M BAAI/bge-m3 on both accuracy (71.0% vs. 69.4% top-1) and latency (2.0x faster). Across all 35.2 million passages of English Wikipedia, 64-byte uint64 bitmaps plus NVMe mmap reranking cut pinned index RAM from 72.1 GB to 2.25 GB (32x smaller) at 11.4 ms median search latency.">
+  <link rel="canonical" href="https://borkert.dev/posts/beating-568m-embeddings-with-a-38m-model-and-uint64-bitmaps.html">
+
+  <!-- Open Graph -->
+  <meta property="og:title" content="Beating 560M-Class Embedding Models with a 38M Domain Encoder and uint64 Bitmaps">
+  <meta property="og:description" content="On 51,634 U.S. Code sections and 800 held-out queries, a 38.1M domain-tuned encoder beats 568M BAAI/bge-m3 on both accuracy (71.0% vs. 69.4% top-1) and latency (2.0x faster). Across all 35.2 million passages of English Wikipedia, 64-byte uint64 bitmaps plus NVMe mmap reranking cut pinned index RAM from 72.1 GB to 2.25 GB (32x smaller) at 11.4 ms median search latency.">
+  <meta property="og:url" content="https://borkert.dev/posts/beating-568m-embeddings-with-a-38m-model-and-uint64-bitmaps.html">
+  <meta property="og:type" content="article">
+
+  <!-- Theme Color -->
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+
+  <!-- Geist Typography (Vercel Brand Guideline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" referrerpolicy="no-referrer">
+
+  <!-- Vercel Brand Stylesheet -->
+  <link rel="stylesheet" href="/assets/vercel-brand.css?v=2">
+  <link rel="stylesheet" href="/styles.css?v=2">
+</head>
+<body class="vbg-report">
+  <div class="vbg-shell">
+    <a class="vbg-skip-link" href="#main">Skip to main content</a>
+
+    <header class="vbg-header">
+      <div class="vbg-masthead">
+        <div class="vbg-identity">
+          <a href="/" class="site-link-mono">← borkert.dev</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <article class="post-content">
+        <header class="post-header">
+          <h1 class="vbg-title">Beating 560M-Class Embedding Models with a 38M Domain Encoder and uint64 Bitmaps</h1>
+          
+        </header>
+
+        <p><em>December 2026</em></p>
+
+<p>I built two public search demos to test how far a small embedding model and bitwise integer scans can be pushed before reaching for heavy vector databases:</p>
+
+<ul>
+  <li><strong>Live U.S. Code Search and Chat (51,634 federal statutes):</strong> <a href="https://alternative-ricky-principle-arab.trycloudflare.com">alternative-ricky-principle-arab.trycloudflare.com</a></li>
+  <li><strong>Live Full English Wikipedia Search (35,206,650 passages across 6.41M articles):</strong> <a href="https://image-missile-chicago-suppliers.trycloudflare.com">image-missile-chicago-suppliers.trycloudflare.com</a></li>
+</ul>
+
+<p>The hard part of legal and encyclopedic search is the vocabulary gap between how people ask questions and how source text is written. A user types "Can an airline bump me from an oversold flight without paying me?" or "Can my boss fire me for talking about my paycheck?", while the relevant statute talks about concerted activities or unfair labor practices and never uses the word "bump." Before handing three or five passages to a language model to write a cited answer, a fast matcher has to pull the right paragraphs out of tens of thousands or tens of millions in a few milliseconds.</p>
+
+<p>The standard recipe is to drop in a 560M-to-600M-parameter general embedding model such as BAAI/bge-m3 (568M)<sup class="footnote-ref"><a href="#fn-2">[2]</a></sup> or Qwen3-Embedding-0.6B (596M)<sup class="footnote-ref"><a href="#fn-5">[5]</a></sup> and keep 1024-dimensional FP16 vectors in memory. That works well at 50,000 rows, where the vector table is 100 MB. At 35 million passages, those same 1024-dimensional FP16 vectors take <strong>72.1 GB of pinned RAM</strong>, overflowing a 64 GB server before a language model even loads.</p>
+
+<p>I wanted to test two practical questions. First, on a specialized corpus like the United States Code<sup class="footnote-ref"><a href="#fn-1">[1]</a></sup>, can a model roughly 15 times smaller (38.1M parameters), trained for 10 minutes on how statutes cite one another, beat a 568M general embedder on both accuracy and speed? Second, when scaling up 680x to all <strong>35,206,650 passages of English Wikipedia</strong>, how do 64-byte (8 x uint64) binary bitmaps plus cold NVMe SSD reranking stack up against six popular open-weight embedding models from Alibaba, BAAI, Microsoft/intfloat, Nomic, Qwen, and Snowflake?</p>
+
+<p>On the 800-query U.S. Code benchmark, the <strong>38.1M domain encoder</strong> beat 568M BAAI/bge-m3 in pure vector search (<strong>71.0% vs. 69.4% top-1</strong>, <strong>0.7651 vs. 0.7470 MRR@10</strong>, <strong>2.03x faster</strong> under paired GPU load, and half the index memory) and reached <strong>72.0% top-1</strong> (<strong>0.7809 MRR@10</strong>) when paired with a <strong>0.90 ms</strong> sparse keyword lookup. On the 35.2-million-passage Wikipedia build, packing corpus-whitened 33.4M embeddings into <strong>64-byte (8 x uint64) fingerprints</strong> shrank pinned RAM from <strong>72.10 GB down to 2.25 GB (32x smaller)</strong>, preserved <strong>100% of the model's exact dense top-1 accuracy</strong> (71.6% vs. 71.6% on the 100,000-passage multi-vendor slice, beating 596M Qwen3-Embedding-0.6B at 71.2%), indexed all 35.2 million passages in <strong>29.4 minutes</strong> on a single GPU, and answered full-Wikipedia queries in <strong>11.36 ms median latency</strong> on an Apple M5 Ultra Mac Studio (~8.3 ms uncontended).</p>
+
+<hr>
+
+<h2 id="teaching-a-38m-encoder-how-statutes-link-together">Teaching a 38M encoder how statutes link together</h2>
+
+<p>For the U.S. Code matcher, I started from Snowflake's Apache-2.0 arctic-embed-s checkpoint (33.2M backbone parameters, 384 dimensions)<sup class="footnote-ref"><a href="#fn-3">[3]</a></sup> and added a 5M parameter projection and asymmetric query-predictor head outputting 512 dimensions (38.1M active query parameters total). Out of the box, the untuned 33.2M model scored <strong>66.1% top-1</strong> (0.7239 MRR@10) and trailed 568M bge-m3 on the 400 plain-English scenario questions (<strong>43.3% vs. 49.0% top-1</strong>).</p>
+
+<p>To teach it federal statutory structure without leaking anything from the evaluation set, all 800 test target sections and 300 validation sections were held out completely, leaving 50,534 sections for training (verified at zero exact, 7-gram, or 8-gram overlap against the 800 test queries). Most of the training signal came directly from Congress's own cross-references. Federal laws constantly cite other laws ("except as provided in section 1343 of title 18"). Blanked-out citations yielded 29,715 natural context-to-target pairs where one paragraph describes the situation governed by another statute, supplemented by 2,891 plain-English scenario and topic queries generated on the training sections.</p>
+
+<p>Two training choices made that 10-minute run (1,000 steps, 585 seconds on M5 Ultra MPS, $0 cloud spend) pay off:</p>
+
+<ol>
+  <li><strong>Same-subchapter hard negatives.</strong> General embedders miss most often when 30 sections inside the same tax or criminal chapter share 80% of their vocabulary. Every training batch contrasted each query against lookalike statutes from the exact same subchapter alongside top keyword confusers.</li>
+  <li><strong>Isotropic spread regularization (SIGReg).</strong><sup class="footnote-ref"><a href="#fn-4">[4]</a></sup> Small models fine-tuned on a narrow domain tend to pack thousands of vectors into a narrow cone. Penalizing uneven variance across random 1D projections forced neighboring statutes to spread evenly across all 512 output dimensions, which also makes 1-bit sign quantization work cleanly later.</li>
+</ol>
+
+<hr>
+
+<h2 id="us-code-benchmark-51634-sections-800-locked-queries">U.S. Code benchmark (51,634 sections, 800 locked queries)</h2>
+
+<figure class="figure-box">
+  <img src="/assets/charts/uscode_38m_domain_vs_568m.png?v=1" alt="Figure 1: U.S. Code 51,634-section statutory retrieval accuracy and latency Pareto comparing TF-IDF, untuned 33.2M, 568M BAAI/bge-m3, and our trained 38.1M domain encoder, 80-byte bitmap, and 0.90 ms BM25+ hybrid">
+  <figcaption class="figcaption"><strong>Figure 1. U.S. Code Statutory Search (51,634 Sections, 800 Held-Out Queries, Apple M5 Ultra).</strong> Fine-tuning the 38.1M encoder for 10 minutes on statutory cross-references lifts plain-English scenario top-1 accuracy from 43.3% to 51.8% (beating 568M BAAI/bge-m3 at 49.0%) while running 2.03x faster under paired GPU load (8.16 ms vs. 16.56 ms median).</figcaption>
+</figure>
+
+<p>All configurations below were scored on the same 51,634 U.S. Code sections and 800 held-out queries (400 keyword-heavy queries and 400 plain-English scenario questions with statutory jargon removed) on an Apple M5 Ultra. Fusion weights and bitmap candidate budgets were chosen strictly on the disjoint 300-query validation split.</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Configuration</th>
+        <th scope="col" class="vbg-numeric">Params</th>
+        <th scope="col" class="vbg-numeric">Index Build</th>
+        <th scope="col" class="vbg-numeric">Index RAM</th>
+        <th scope="col" class="vbg-numeric">Overall R@1</th>
+        <th scope="col" class="vbg-numeric">Overall R@5</th>
+        <th scope="col" class="vbg-numeric">Scenario R@1</th>
+        <th scope="col" class="vbg-numeric">Overall MRR@10</th>
+        <th scope="col" class="vbg-numeric">Query p50 (ms)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row"><strong>TF-IDF</strong> (word 1-2 + char 3-4 sparse CSR)</th>
+        <td class="vbg-numeric">0M</td>
+        <td class="vbg-numeric">26.0 s</td>
+        <td class="vbg-numeric">353.2 MB</td>
+        <td class="vbg-numeric">54.9%</td>
+        <td class="vbg-numeric">71.0%</td>
+        <td class="vbg-numeric">30.5%</td>
+        <td class="vbg-numeric">0.6210</td>
+        <td class="vbg-numeric">72.60</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Fast BM25+ Inverted Index Only</strong> (CPU CSC)</th>
+        <td class="vbg-numeric">0M</td>
+        <td class="vbg-numeric">22.4 s</td>
+        <td class="vbg-numeric">121.7 MB</td>
+        <td class="vbg-numeric">52.1%</td>
+        <td class="vbg-numeric">67.1%</td>
+        <td class="vbg-numeric">24.3%</td>
+        <td class="vbg-numeric">0.5858</td>
+        <td class="vbg-numeric">0.90</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Untuned arctic-embed-s</strong> (0-step baseline)</th>
+        <td class="vbg-numeric">33.2M</td>
+        <td class="vbg-numeric">39.7 s</td>
+        <td class="vbg-numeric">37.8 MB</td>
+        <td class="vbg-numeric">66.1%</td>
+        <td class="vbg-numeric">80.4%</td>
+        <td class="vbg-numeric">43.3%</td>
+        <td class="vbg-numeric">0.7239</td>
+        <td class="vbg-numeric">3.88 (7.75 load)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>BAAI/bge-m3</strong> (zero-shot FP16 MPS)</th>
+        <td class="vbg-numeric">567.8M</td>
+        <td class="vbg-numeric">170.0 s</td>
+        <td class="vbg-numeric">100.9 MB</td>
+        <td class="vbg-numeric">69.4%</td>
+        <td class="vbg-numeric">82.4%</td>
+        <td class="vbg-numeric">49.0%</td>
+        <td class="vbg-numeric">0.7470</td>
+        <td class="vbg-numeric">10.32 (16.56 load)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Trained 38.1M Domain Encoder</strong> (dense only)</th>
+        <td class="vbg-numeric"><strong>38.1M</strong></td>
+        <td class="vbg-numeric"><strong>38.5 s</strong></td>
+        <td class="vbg-numeric"><strong>50.4 MB</strong></td>
+        <td class="vbg-numeric"><strong>71.0%</strong></td>
+        <td class="vbg-numeric"><strong>83.9%</strong></td>
+        <td class="vbg-numeric"><strong>51.8%</strong></td>
+        <td class="vbg-numeric"><strong>0.7651</strong></td>
+        <td class="vbg-numeric"><strong>5.71 (8.16 load)</strong></td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Trained 38.1M + 80-Byte uint64 Bitmap</strong> (top 1,024)</th>
+        <td class="vbg-numeric"><strong>38.1M</strong></td>
+        <td class="vbg-numeric">40.6 s</td>
+        <td class="vbg-numeric">55.4 MB*</td>
+        <td class="vbg-numeric">70.9%</td>
+        <td class="vbg-numeric">83.9%</td>
+        <td class="vbg-numeric">51.5%</td>
+        <td class="vbg-numeric">0.7640</td>
+        <td class="vbg-numeric">9.85 (load)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Trained 38.1M + 0.90 ms BM25+ Hybrid</strong></th>
+        <td class="vbg-numeric"><strong>38.1M</strong></td>
+        <td class="vbg-numeric">60.9 s</td>
+        <td class="vbg-numeric">172.1 MB</td>
+        <td class="vbg-numeric"><strong>72.0%</strong></td>
+        <td class="vbg-numeric"><strong>86.1%</strong></td>
+        <td class="vbg-numeric"><strong>52.8%</strong></td>
+        <td class="vbg-numeric"><strong>0.7809</strong></td>
+        <td class="vbg-numeric"><strong>7.60 (9.22 load)</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p><em>\</em>The 51k-row U.S. Code bitmap benchmark kept both the 4.13 MB bitmap table and the 50.4 MB dense matrix in RAM before moving cold rerank vectors to NVMe mmap for the 35.2M Wikipedia engine below.*</p>
+
+<p>To verify that the accuracy gain came from the trained weights rather than XML chapter headers, I also re-indexed the trained 38.1M model on the exact plain-text strings used by bge-m3 (section heading, title, and body only, with zero chapter metadata). It scored <strong>71.3% top-1</strong> and <strong>0.7721 MRR@10</strong>, beating 568M bge-m3 by 2.5 MRR points on byte-identical text.</p>
+
+<hr>
+
+<h2 id="what-the-090-ms-keyword-lookup-and-uint64-bitmaps-actually-buy-you">What the 0.90 ms keyword lookup and uint64 bitmaps actually buy you</h2>
+
+<p>It helps to be candid about where sparse keyword fusion and binary bitmaps help at 51,000 documents versus where they only pay off at tens of millions.</p>
+
+<p>The <strong>0.90 ms keyword boost</strong> in the hybrid row is a field-weighted BM25+ compressed-sparse-column matrix (weighting section headings 3.2x, chapter headings 2.2x, and body text 1.0x across words, light word stems, bigrams, and 4-character prefixes). Multiplying a query against only its active posting lists takes <strong>0.90 ms</strong> on CPU and lifts top-1 accuracy from 71.0% to <strong>72.0%</strong> (86.1% top-5) by catching exact statutory terms and multi-digit section numbers like 1983 or 1343. The cost is memory: that sparse matrix takes <strong>121.7 MB of RAM</strong> on top of the 50.4 MB dense vectors (<strong>172.1 MB total</strong>), which is 1.7x more index RAM than bge-m3's 100.9 MB dense table even though the neural encoder is 15x smaller.</p>
+
+<p>The <strong>uint64 bitmap</strong> packs each passage's semantic direction into 64 bytes (8 x uint64, or 512 bits) by whitening and rotating the dense embedding onto an even-variance frame and recording 1 bit per dimension (1 if positive, 0 if non-positive), optionally appending 16 bytes (2 x uint64) of hashed rare title stems on statutory text. On U.S. Code, scanning 80-byte bitmaps (4.13 MB total) to keep the top 1,024 statutes retained <strong>97.75% of the true answers</strong> and scored <strong>0.7640 MRR@10</strong>. At 51,634 rows, though, a bitmap prefilter does not make queries faster: you still run the 38.1M query encoder (~5.5 ms) to produce the query's sign bits, and an M5 Ultra already multiplies a query vector against a 50.4 MB FP16 matrix in under 0.2 ms.</p>
+
+<p>Bitmaps stop being an optional prefilter and change the entire storage architecture once the corpus grows 680x larger.</p>
+
+<hr>
+
+<h2 id="scaling-to-all-35206650-passages-of-english-wikipedia">Scaling to all 35,206,650 passages of English Wikipedia</h2>
+
+<p>To test real corpus scale, I downloaded the English Wikipedia dump (wikimedia/wikipedia 20231101.en, <strong>6,406,966 indexed articles</strong>)<sup class="footnote-ref"><a href="#fn-6">[6]</a></sup> and stream-chunked every article into <strong>35,206,650 passages</strong> (~75 words per passage, stored in an 18.54 GB flat binary file on external NVMe SSD with zero passage text held in RAM).</p>
+
+<figure class="figure-box">
+  <img src="/assets/charts/wikipedia_35m_multivendor_bitmaps.png?v=1" alt="Figure 2: Multi-vendor English Wikipedia benchmark across 7 embedding models on 500 held-out queries and pinned index RAM at 35,206,650 passages">
+  <figcaption class="figcaption"><strong>Figure 2. English Wikipedia at 35.2 Million Passages (6.41M Articles).</strong> Left: zero-shot retrieval accuracy across seven open-weight embedders on a shared 100,000-passage Wikipedia slice (500 held-out queries plus 4,487 hard same-article sibling distractors). Right: pinned RAM required to hold all 35,206,650 passage vectors in memory, dropping 32.0x from 72.10 GB (1024d FP16) to 2.25 GB with 64-byte uint64 bitmaps and cold NVMe SSD mmap reranking.</figcaption>
+</figure>
+
+<p>Instead of holding 27 GB to 72 GB of floating-point vectors in RAM, the live Wikipedia engine splits search into two tiers:</p>
+
+<pre class="code-block"><code># 1. Encode the incoming question with the 33.4M model and pack 512 whitened sign bits
+q_vec  = encode_arctic_s_33m(query_text)             # 4.92 ms p50 on M5 Ultra (~3.14 ms idle)
+q_bits = pack_whitened_512_bits(q_vec @ W_zca_512)   # 64 bytes (8 x uint64)
+
+# 2. Tier 1 (In-RAM): 28-thread C11 + ARM64 NEON XOR + hardware POPCNT over all 35,206,650 rows
+top_512_ids = neon_popcnt_top_512(ram_bitmaps_2_25gb, q_bits)        # 5.58 ms p50 (4.66 ms idle)
+
+# 3. Tier 2 (Cold NVMe SSD): mmap MADV_RANDOM gather of 512 INT8 vectors (196 KB read, 0 GB RAM)
+top_10_ids  = nvme_mmap_int8_rerank(ssd_embs_13_5gb, top_512_ids, q_vec)  # 0.32 ms p50
+passages    = pread_passage_texts(ssd_passages_18_5gb, top_10_ids)        # 0.26 ms p50</code></pre>
+
+<p>Using a single rented NVIDIA RTX PRO 6000 Server GPU, encoding all <strong>35,206,650 Wikipedia passages</strong> into 64-byte bitmaps (2.253 GB) and cold INT8 rerank vectors (13.52 GB) finished in <strong>29.4 minutes</strong> (1,765.9 seconds sustained at <strong>19,937 passages/sec</strong>, under $1 of GPU time). Those files were streamed back onto an external NVMe drive attached to the Mac Studio, where only the <strong>2.253 GB bitmap array</strong> stays in RAM.</p>
+
+<h3 id="multi-vendor-benchmark-across-7-open-weight-embedding-models">Multi-vendor benchmark across 7 open-weight embedding models</h3>
+
+<p>To see what you gain and what you give up against larger models from across the open-weight ecosystem, I benchmarked six popular dense embedders alongside untuned Snowflake arctic-embed-s (33.4M, zero Wikipedia fine-tuning) on the exact same <strong>500 held-out Wikipedia queries</strong> (58 curated OpenQA questions, 200 entity-masked discovery queries, and 242 fine-grained paragraph queries). Because holding six separate 72 GB indexes in RAM is impractical, all seven models were first compared head-to-head on a shared <strong>100,000-passage stratified Wikipedia slice</strong> containing all 500 target passages plus 4,487 hard sibling paragraphs from the same articles (with zero overlap against the 100,000 random passages used to fit the ZCA whitening matrix).</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Model / Retrieval Engine</th>
+        <th scope="col" class="vbg-numeric">Params</th>
+        <th scope="col" class="vbg-numeric">35.2M Pinned RAM</th>
+        <th scope="col" class="vbg-numeric">1x GPU Throughput (35.2M Build)</th>
+        <th scope="col" class="vbg-numeric">Query Encode p50</th>
+        <th scope="col" class="vbg-numeric">100k Slice R@1</th>
+        <th scope="col" class="vbg-numeric">100k Slice R@5</th>
+        <th scope="col" class="vbg-numeric">100k Slice MRR@10</th>
+        <th scope="col" class="vbg-numeric">100k Article R@1</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row"><strong>BAAI/bge-m3</strong> (1024d FP16)</th>
+        <td class="vbg-numeric">568M</td>
+        <td class="vbg-numeric">72.10 GB (32x)</td>
+        <td class="vbg-numeric">2,588 p/s (3.78 h)</td>
+        <td class="vbg-numeric">5.57 ms</td>
+        <td class="vbg-numeric"><strong>80.2%</strong></td>
+        <td class="vbg-numeric">94.2%</td>
+        <td class="vbg-numeric"><strong>0.8598</strong></td>
+        <td class="vbg-numeric">93.0%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Snowflake/arctic-embed-l-v2.0</strong> (1024d FP16)</th>
+        <td class="vbg-numeric">568M</td>
+        <td class="vbg-numeric">72.10 GB (32x)</td>
+        <td class="vbg-numeric">2,570 p/s (3.80 h)</td>
+        <td class="vbg-numeric">5.40 ms</td>
+        <td class="vbg-numeric">79.4%</td>
+        <td class="vbg-numeric"><strong>95.2%</strong></td>
+        <td class="vbg-numeric">0.8552</td>
+        <td class="vbg-numeric">93.0%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Alibaba-NLP/gte-ModernBERT-base</strong> (768d BF16)</th>
+        <td class="vbg-numeric">149M</td>
+        <td class="vbg-numeric">54.08 GB (24x)</td>
+        <td class="vbg-numeric">3,034 p/s (3.22 h)</td>
+        <td class="vbg-numeric">6.30 ms</td>
+        <td class="vbg-numeric">76.0%</td>
+        <td class="vbg-numeric">93.4%</td>
+        <td class="vbg-numeric">0.8291</td>
+        <td class="vbg-numeric">92.8%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>intfloat/e5-large-v2</strong> (1024d FP16)</th>
+        <td class="vbg-numeric">335M</td>
+        <td class="vbg-numeric">72.10 GB (32x)</td>
+        <td class="vbg-numeric">2,624 p/s (3.73 h)</td>
+        <td class="vbg-numeric">5.39 ms</td>
+        <td class="vbg-numeric">73.2%</td>
+        <td class="vbg-numeric">94.0%</td>
+        <td class="vbg-numeric">0.8224</td>
+        <td class="vbg-numeric"><strong>93.2%</strong></td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>nomic-ai/nomic-embed-text-v1.5</strong> (768d FP16)</th>
+        <td class="vbg-numeric">137M</td>
+        <td class="vbg-numeric">54.08 GB (24x)</td>
+        <td class="vbg-numeric">2,625 p/s (3.73 h)</td>
+        <td class="vbg-numeric">4.45 ms</td>
+        <td class="vbg-numeric">73.0%</td>
+        <td class="vbg-numeric">92.4%</td>
+        <td class="vbg-numeric">0.8092</td>
+        <td class="vbg-numeric">90.2%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Qwen/Qwen3-Embedding-0.6B</strong> (1024d BF16)</th>
+        <td class="vbg-numeric">596M</td>
+        <td class="vbg-numeric">72.10 GB (32x)</td>
+        <td class="vbg-numeric">901 p/s (10.86 h)</td>
+        <td class="vbg-numeric">13.15 ms</td>
+        <td class="vbg-numeric">71.2%</td>
+        <td class="vbg-numeric">91.4%</td>
+        <td class="vbg-numeric">0.7973</td>
+        <td class="vbg-numeric">89.8%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Snowflake/arctic-embed-s</strong> (384d Dense Exact Ref)</th>
+        <td class="vbg-numeric">33.4M</td>
+        <td class="vbg-numeric">27.04 GB (12x)</td>
+        <td class="vbg-numeric">14,929 p/s (0.66 h)</td>
+        <td class="vbg-numeric">3.09 ms</td>
+        <td class="vbg-numeric">71.6%</td>
+        <td class="vbg-numeric">91.6%</td>
+        <td class="vbg-numeric">0.8009</td>
+        <td class="vbg-numeric">90.6%</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Ours: 33.4M + 64B uint64 POPCNT + SSD mmap</strong></th>
+        <td class="vbg-numeric"><strong>33.4M</strong></td>
+        <td class="vbg-numeric"><strong>2.25 GB (1x)</strong></td>
+        <td class="vbg-numeric"><strong>19,937 p/s (0.49 h)</strong></td>
+        <td class="vbg-numeric"><strong>3.09 ms (4.92 M5U)</strong></td>
+        <td class="vbg-numeric"><strong>71.6%</strong></td>
+        <td class="vbg-numeric"><strong>92.0%</strong></td>
+        <td class="vbg-numeric"><strong>0.8025</strong></td>
+        <td class="vbg-numeric"><strong>90.6%</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p><em>\</em>Throughput and single-query encode latencies in the table above were measured on the same NVIDIA RTX PRO 6000 Server GPU for uniform hardware parity across all seven checkpoints; the M5 Ultra stage-by-stage latencies over all 35.2 million rows are detailed below.*</p>
+
+<p>Three results stand out in the multi-vendor table:</p>
+
+<ol>
+  <li><strong>Zero accuracy loss from 64-byte bitmap filtering plus INT8 SSD reranking.</strong> Comparing the bottom two rows, replacing exact 384-dimensional FP16 search (27.04 GB at Wikipedia scale) with a 64-byte (8 x uint64) Hamming scan plus top-512 INT8 mmap reranking lost <strong>0.0% top-1 accuracy</strong> (71.6% vs. 71.6% Passage R@1, 92.0% vs. 91.6% R@5, and 90.6% vs. 90.6% Article R@1). Whitening the 384-dimensional embeddings onto a 512-bit frame produced balanced bits (mean activation 0.4994, mean pairwise bit correlation 0.0224), so 512 sign bits preserve angular neighborhoods faithfully.</li>
+  <li><strong>Beating a 596M embedder at 1/18th the parameters and 1/32nd the RAM.</strong> Even zero-shot without Wikipedia fine-tuning, the 33.4M bitmap engine edged out 596M Qwen3-Embedding-0.6B on every retrieval metric (71.6% vs. 71.2% Passage R@1, 90.6% vs. 89.8% Article R@1) while indexing <strong>22x faster</strong> (29.4 minutes vs. 10.86 hours) and using <strong>32x less RAM</strong> (2.25 GB vs. 72.10 GB). It also matched 137M nomic-embed-text-v1.5 on Article R@1 (90.6% vs. 90.2%) and Passage R@5 (92.0% vs. 92.4%) at <strong>24x less RAM</strong> (2.25 GB vs. 54.08 GB).</li>
+  <li><strong>The honest gap against 568M zero-shot leaders.</strong> Without domain fine-tuning on Wikipedia, the untuned 33.4M encoder trails 568M BAAI/bge-m3 (80.2% Passage R@1, 93.0% Article R@1) and 568M arctic-embed-l-v2.0 (79.4% Passage R@1, 93.0% Article R@1) by 7.8 to 8.6 points on strict single-paragraph R@1, though the gap narrows to <strong>2.4 points on Article R@1</strong> (90.6% vs. 93.0%) and <strong>2.2 to 3.2 points on Passage R@5</strong> (92.0% vs. 94.2% to 95.2%), which is the window typically handed to a language model in retrieval-augmented generation. If you want those extra points back on a specific corpus, the U.S. Code experiment shows the path: 10 minutes of in-domain contrastive + SIGReg fine-tuning pushed the same 33M-to-38M architecture past 568M bge-m3.</li>
+</ol>
+
+<h3 id="full-35206650-passage-latency-and-recall-on-apple-m5-ultra">Full 35,206,650-passage latency and recall on Apple M5 Ultra</h3>
+
+<p>Running the same 500 queries against the <strong>entire 35,206,650-passage English Wikipedia index</strong> on the Mac Studio (measured while a separate 4B model training job was actively sharing the GPU and memory bus, alongside standalone kernel timings):</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Pipeline Stage across 35,206,650 Passages</th>
+        <th scope="col">Mechanism on Apple M5 Ultra</th>
+        <th scope="col" class="vbg-numeric">Median p50 (Under GPU Load)</th>
+        <th scope="col" class="vbg-numeric">Uncontended Peak</th>
+        <th scope="col" class="vbg-numeric">Pinned RAM</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row"><strong>1. Query Encode + 512-Bit Pack</strong></th>
+        <td>33.4M compiled FP16 encoder + ZCA sign pack</td>
+        <td class="vbg-numeric">4.92 ms</td>
+        <td class="vbg-numeric">3.14 ms</td>
+        <td class="vbg-numeric">0.07 GB (model)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>2. Full 35.2M Bitmap Scan</strong></th>
+        <td>28-thread C11 + ARM64 NEON byte popcount (128B-aligned)</td>
+        <td class="vbg-numeric">5.58 ms</td>
+        <td class="vbg-numeric"><strong>4.66 ms</strong> (481 GB/s)</td>
+        <td class="vbg-numeric"><strong>2.253 GB</strong> (64 B/row)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>3. Top-512 Exact Rerank</strong></th>
+        <td>16-thread NVMe mmap (MADV_RANDOM) INT8 cosine (196 KB read)</td>
+        <td class="vbg-numeric">0.32 ms</td>
+        <td class="vbg-numeric">0.24 ms</td>
+        <td class="vbg-numeric"><strong>0.00 GB</strong> (13.52 GB SSD)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>4. Top-10 Passage Text Fetch</strong></th>
+        <td>Parallel POSIX pread on flat binary offsets + passages</td>
+        <td class="vbg-numeric">0.26 ms</td>
+        <td class="vbg-numeric">0.22 ms</td>
+        <td class="vbg-numeric"><strong>0.00 GB</strong> (18.54 GB SSD)</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>End-to-End 35.2M Search</strong></th>
+        <td><strong>All 6,406,966 English Wikipedia articles</strong></td>
+        <td class="vbg-numeric"><strong>11.36 ms</strong> (19.47 ms p95)</td>
+        <td class="vbg-numeric"><strong>~8.3 ms</strong></td>
+        <td class="vbg-numeric"><strong>2.253 GB index</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Across all 35,206,650 passages, Stage-1 bitwise POPCNT pruned the corpus by <strong>68,763x</strong> (from 35.2 million rows down to 512) in <strong>5.58 ms</strong> while retaining <strong>86.2%</strong> of the exact ground-truth target paragraphs. After the 0.32 ms NVMe SSD rerank, the live engine found the right Wikipedia article in the top 10 on <strong>81.6%</strong> of queries (63.0% Article R@1, 74.6% exact passage R@10 across all 35.2M paragraphs, and <strong>91.7% R@10</strong> on within-article paragraph disambiguation) while leaving 97% of the machine's memory free for language models and application traffic.</p>
+
+<h2 id="references">References</h2>
+
+<ol class="footnotes-list">
+  <li id="fn-1">Office of the Law Revision Counsel of the U.S. House of Representatives, <em>United States Code XML Release Point 119-154</em> (public domain, 51,634 sections parsed across all 54 Titles), <a href="https://uscode.house.gov/download/download.shtml">https://uscode.house.gov/download/download.shtml</a>.</li>
+  <li id="fn-2">Jianlv Chen, Shitao Xiao, Peitian Zhang, Kun Luo, Defu Lian, and Zheng Liu, <em>BGE M3-Embedding: Multi-Lingual, Multi-Functionality, Multi-Granularity Text Embeddings Through Self-Knowledge Distillation</em> (arXiv:2402.03216, MIT License, 2024), <a href="https://huggingface.co/BAAI/bge-m3">https://huggingface.co/BAAI/bge-m3</a>.</li>
+  <li id="fn-3">Luke Merrick, Danmei Xu, Gaurav Nuti, and Daniel Campos, <em>Arctic-Embed: Scalable, Efficient, and Accurate Text Embedding Models</em> (arXiv:2405.05374, Apache-2.0 License, 2024), <a href="https://huggingface.co/Snowflake/snowflake-arctic-embed-s">https://huggingface.co/Snowflake/snowflake-arctic-embed-s</a> and <a href="https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0">https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0</a>.</li>
+  <li id="fn-4">Randall Balestriero and Yann LeCun, <em>Sketched Isotropic Gaussian Regularization (SIGReg)</em> (2025).</li>
+  <li id="fn-5">Qwen Team, Alibaba, Microsoft/intfloat, and Nomic AI open-weight embedding baselines: <a href="https://huggingface.co/Qwen/Qwen3-Embedding-0.6B">https://huggingface.co/Qwen/Qwen3-Embedding-0.6B</a>, <a href="https://huggingface.co/Alibaba-NLP/gte-ModernBERT-base">https://huggingface.co/Alibaba-NLP/gte-ModernBERT-base</a>, <a href="https://huggingface.co/intfloat/e5-large-v2">https://huggingface.co/intfloat/e5-large-v2</a>, and <a href="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5">https://huggingface.co/nomic-ai/nomic-embed-text-v1.5</a>.</li>
+  <li id="fn-6">Wikimedia Foundation, <em>English Wikipedia Dump (wikimedia/wikipedia 20231101.en, CC-BY-SA 3.0 / GFDL)</em>, <a href="https://huggingface.co/datasets/wikimedia/wikipedia">https://huggingface.co/datasets/wikimedia/wikipedia</a>.</li>
+</ol>
+
+      </article>
+    </main>
+
+    <footer class="vbg-footer">
+      <div class="site-footer-brand">
+        <span class="site-logo-mark" aria-hidden="true">▲</span>
+        <span><a href="https://github.com/digplan">github.com/digplan</a></span>
+      </div>
+      <div>
+        <a href="/" class="site-link-mono">borkert.dev</a>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/main.js?v=2"></script>
+</body>
+</html>
