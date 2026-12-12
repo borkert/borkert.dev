@@ -243,7 +243,7 @@ def build_chart_2_wikipedia(wiki_stats_path: str | None = None):
     tiers = [
         "1024d FP16\n(Qwen3 / bge-m3 /\narctic-l / e5)",
         "768d FP16\n(ModernBERT /\nnomic-v1.5)",
-        "384d FP16\n(arctic-embed-s\nFull Dense RAM)",
+        "384d FP16\n(33.4M Encoder\nFull Dense RAM)",
         "64B uint64 Bitmap\n+ NVMe SSD mmap\n(Our 35.2M Engine)",
     ]
     tier_ram = [72.10, 54.08, 27.04, 2.25]

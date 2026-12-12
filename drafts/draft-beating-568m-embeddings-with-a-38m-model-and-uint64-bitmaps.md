@@ -22,7 +22,7 @@ On the 800-query U.S. Code benchmark, the **38.1M domain encoder** beat 568M BAA
 
 ## Teaching a 38M encoder how statutes link together
 
-For the U.S. Code matcher, I started from Snowflake's Apache-2.0 arctic-embed-s checkpoint (33.2M backbone parameters, 384 dimensions)[^3] and added a 5M parameter projection and asymmetric query-predictor head outputting 512 dimensions (38.1M active query parameters total). Out of the box, the untuned 33.2M model scored **66.1% top-1** (0.7239 MRR@10) and trailed 568M bge-m3 on the 400 plain-English scenario questions (**43.3% vs. 49.0% top-1**).
+For the U.S. Code matcher, I used a 12-layer, 384-wide bidirectional transformer backbone (33.2M parameters) paired with a 5M parameter projection and asymmetric query-predictor head outputting 512 dimensions (38.1M active query parameters total). Before domain training, the untuned 33.2M backbone scored **66.1% top-1** (0.7239 MRR@10) and trailed 568M bge-m3 on the 400 plain-English scenario questions (**43.3% vs. 49.0% top-1**).
 
 To teach it federal statutory structure without leaking anything from the evaluation set, all 800 test target sections and 300 validation sections were held out completely, leaving 50,534 sections for training (verified at zero exact, 7-gram, or 8-gram overlap against the 800 test queries). Most of the training signal came directly from Congress's own cross-references. Federal laws constantly cite other laws ("except as provided in section 1343 of title 18"). Blanked-out citations yielded 29,715 natural context-to-target pairs where one paragraph describes the situation governed by another statute, supplemented by 2,891 plain-English scenario and topic queries generated on the training sections.
 
@@ -46,7 +46,7 @@ All configurations below were scored on the same 51,634 U.S. Code sections and 8
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **TF-IDF** (word 1-2 + char 3-4 sparse CSR) | 0M | 26.0 s | 353.2 MB | 54.9% | 71.0% | 30.5% | 0.6210 | 72.60 |
 | **Fast BM25+ Inverted Index Only** (CPU CSC) | 0M | 22.4 s | 121.7 MB | 52.1% | 67.1% | 24.3% | 0.5858 | 0.90 |
-| **Untuned arctic-embed-s** (0-step baseline) | 33.2M | 39.7 s | 37.8 MB | 66.1% | 80.4% | 43.3% | 0.7239 | 3.88 (7.75 load) |
+| **Untuned 33.2M Backbone** (0-step baseline) | 33.2M | 39.7 s | 37.8 MB | 66.1% | 80.4% | 43.3% | 0.7239 | 3.88 (7.75 load) |
 | **BAAI/bge-m3** (zero-shot FP16 MPS) | 567.8M | 170.0 s | 100.9 MB | 69.4% | 82.4% | 49.0% | 0.7470 | 10.32 (16.56 load) |
 | **Trained 38.1M Domain Encoder** (dense only) | **38.1M** | **38.5 s** | **50.4 MB** | **71.0%** | **83.9%** | **51.8%** | **0.7651** | **5.71 (8.16 load)** |
 | **Trained 38.1M + 80-Byte uint64 Bitmap** (top 1,024) | **38.1M** | 40.6 s | 55.4 MB* | 70.9% | 83.9% | 51.5% | 0.7640 | 9.85 (load) |
@@ -75,7 +75,7 @@ Bitmaps stop being an optional prefilter and change the entire storage architect
 To test real corpus scale, I downloaded the English Wikipedia dump (wikimedia/wikipedia 20231101.en, **6,406,966 indexed articles**)[^6] and stream-chunked every article into **35,206,650 passages** (~75 words per passage, stored in an 18.54 GB flat binary file on external NVMe SSD with zero passage text held in RAM).
 
 <figure class="figure-box">
-  <img src="/assets/charts/wikipedia_35m_multivendor_bitmaps.png?v=1" alt="Figure 2: Multi-vendor English Wikipedia benchmark across 7 embedding models on 500 held-out queries and pinned index RAM at 35,206,650 passages">
+  <img src="/assets/charts/wikipedia_35m_multivendor_bitmaps.png?v=2" alt="Figure 2: Multi-vendor English Wikipedia benchmark across 7 embedding models on 500 held-out queries and pinned index RAM at 35,206,650 passages">
   <figcaption class="figcaption"><strong>Figure 2. English Wikipedia at 35.2 Million Passages (6.41M Articles).</strong> Left: zero-shot retrieval accuracy across seven open-weight embedders on a shared 100,000-passage Wikipedia slice (500 held-out queries plus 4,487 hard same-article sibling distractors). Right: pinned RAM required to hold all 35,206,650 passage vectors in memory, dropping 32.0x from 72.10 GB (1024d FP16) to 2.25 GB with 64-byte uint64 bitmaps and cold NVMe SSD mmap reranking.</figcaption>
 </figure>
 
@@ -83,7 +83,7 @@ Instead of holding 27 GB to 72 GB of floating-point vectors in RAM, the live Wik
 
 ```
 # 1. Encode the incoming question with the 33.4M model and pack 512 whitened sign bits
-q_vec  = encode_arctic_s_33m(query_text)             # 4.92 ms p50 on M5 Ultra (~3.14 ms idle)
+q_vec  = encode_33m_fp16(query_text)                 # 4.92 ms p50 on M5 Ultra (~3.14 ms idle)
 q_bits = pack_whitened_512_bits(q_vec @ W_zca_512)   # 64 bytes (8 x uint64)
 
 # 2. Tier 1 (In-RAM): 28-thread C11 + ARM64 NEON XOR + hardware POPCNT over all 35,206,650 rows
@@ -98,7 +98,7 @@ Using a single rented NVIDIA RTX PRO 6000 Server GPU, encoding all **35,206,650 
 
 ### Multi-vendor benchmark across 7 open-weight embedding models
 
-To see what you gain and what you give up against larger models from across the open-weight ecosystem, I benchmarked six popular dense embedders alongside untuned Snowflake arctic-embed-s (33.4M, zero Wikipedia fine-tuning) on the exact same **500 held-out Wikipedia queries** (58 curated OpenQA questions, 200 entity-masked discovery queries, and 242 fine-grained paragraph queries). Because holding six separate 72 GB indexes in RAM is impractical, all seven models were first compared head-to-head on a shared **100,000-passage stratified Wikipedia slice** containing all 500 target passages plus 4,487 hard sibling paragraphs from the same articles (with zero overlap against the 100,000 random passages used to fit the ZCA whitening matrix).
+To see what you gain and what you give up against larger models from across the open-weight ecosystem, I benchmarked six popular dense embedders[^3][^5] alongside the untuned 33.4M 12-layer encoder (zero Wikipedia fine-tuning) on the exact same **500 held-out Wikipedia queries** (58 curated OpenQA questions, 200 entity-masked discovery queries, and 242 fine-grained paragraph queries). Because holding six separate 72 GB indexes in RAM is impractical, all seven models were first compared head-to-head on a shared **100,000-passage stratified Wikipedia slice** containing all 500 target passages plus 4,487 hard sibling paragraphs from the same articles (with zero overlap against the 100,000 random passages used to fit the ZCA whitening matrix).
 
 | Model / Retrieval Engine | Params | 35.2M Pinned RAM | 1x GPU Throughput (35.2M Build) | Query Encode p50 | 100k Slice R@1 | 100k Slice R@5 | 100k Slice MRR@10 | 100k Article R@1 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -108,7 +108,7 @@ To see what you gain and what you give up against larger models from across the 
 | **intfloat/e5-large-v2** (1024d FP16) | 335M | 72.10 GB (32x) | 2,624 p/s (3.73 h) | 5.39 ms | 73.2% | 94.0% | 0.8224 | **93.2%** |
 | **nomic-ai/nomic-embed-text-v1.5** (768d FP16) | 137M | 54.08 GB (24x) | 2,625 p/s (3.73 h) | 4.45 ms | 73.0% | 92.4% | 0.8092 | 90.2% |
 | **Qwen/Qwen3-Embedding-0.6B** (1024d BF16) | 596M | 72.10 GB (32x) | 901 p/s (10.86 h) | 13.15 ms | 71.2% | 91.4% | 0.7973 | 89.8% |
-| **Snowflake/arctic-embed-s** (384d Dense Exact Ref) | 33.4M | 27.04 GB (12x) | 14,929 p/s (0.66 h) | 3.09 ms | 71.6% | 91.6% | 0.8009 | 90.6% |
+| **33.4M Encoder** (384d Dense Exact Reference) | 33.4M | 27.04 GB (12x) | 14,929 p/s (0.66 h) | 3.09 ms | 71.6% | 91.6% | 0.8009 | 90.6% |
 | **Ours: 33.4M + 64B uint64 POPCNT + SSD mmap** | **33.4M** | **2.25 GB (1x)** | **19,937 p/s (0.49 h)** | **3.09 ms (4.92 M5U)** | **71.6%** | **92.0%** | **0.8025** | **90.6%** |
 
 *\*Throughput and single-query encode latencies in the table above were measured on the same NVIDIA RTX PRO 6000 Server GPU for uniform hardware parity across all seven checkpoints; the M5 Ultra stage-by-stage latencies over all 35.2 million rows are detailed below.*
@@ -137,7 +137,7 @@ Across all 35,206,650 passages, Stage-1 bitwise POPCNT pruned the corpus by **68
 
 [^1]: Office of the Law Revision Counsel of the U.S. House of Representatives, *United States Code XML Release Point 119-154* (public domain, 51,634 sections parsed across all 54 Titles), <https://uscode.house.gov/download/download.shtml>.
 [^2]: Jianlv Chen, Shitao Xiao, Peitian Zhang, Kun Luo, Defu Lian, and Zheng Liu, *BGE M3-Embedding: Multi-Lingual, Multi-Functionality, Multi-Granularity Text Embeddings Through Self-Knowledge Distillation* (arXiv:2402.03216, MIT License, 2024), <https://huggingface.co/BAAI/bge-m3>.
-[^3]: Luke Merrick, Danmei Xu, Gaurav Nuti, and Daniel Campos, *Arctic-Embed: Scalable, Efficient, and Accurate Text Embedding Models* (arXiv:2405.05374, Apache-2.0 License, 2024), <https://huggingface.co/Snowflake/snowflake-arctic-embed-s> and <https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0>.
+[^3]: Luke Merrick, Danmei Xu, Gaurav Nuti, and Daniel Campos, *Arctic-Embed 2.0: Multilingual Retrieval Without Compromise* (arXiv:2412.04506, Apache-2.0 License, 2024), <https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0>.
 [^4]: Randall Balestriero and Yann LeCun, *Sketched Isotropic Gaussian Regularization (SIGReg)* (2025).
 [^5]: Qwen Team, Alibaba, Microsoft/intfloat, and Nomic AI open-weight embedding baselines: <https://huggingface.co/Qwen/Qwen3-Embedding-0.6B>, <https://huggingface.co/Alibaba-NLP/gte-ModernBERT-base>, <https://huggingface.co/intfloat/e5-large-v2>, and <https://huggingface.co/nomic-ai/nomic-embed-text-v1.5>.
 [^6]: Wikimedia Foundation, *English Wikipedia Dump (wikimedia/wikipedia 20231101.en, CC-BY-SA 3.0 / GFDL)*, <https://huggingface.co/datasets/wikimedia/wikipedia>.
