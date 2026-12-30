@@ -73,4 +73,4 @@ For those models, Skyfall snapshots the recurrent and `conv1d` state before each
 - Exact greedy match against each engine's own `no_spec` output landed around `31/50` (`29/50` for `SGLang`) due to BF16 tile-rounding near-ties between verify and single-token matmuls.
 - The `2K` SimHash ring uses a linear scan, so miss latency grows linearly with ring size (`2.84 us/q` at `2K` up to `41.01 us/q` at `32K`).
 
-Skyfall code is available upon request.
+Skyfall code is [available upon request](https://huggingface.co/minimodels-ai/skyfall).
