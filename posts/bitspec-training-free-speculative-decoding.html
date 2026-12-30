@@ -46,41 +46,41 @@
           <div class="post-meta">By Chris Borkert · December 30, 2026</div>
         </header>
 
-        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It runs in 24.9 MiB of RAM per session with no draft model and no extra VRAM, pairing open-addressed exact n-gram hash tables with a ring buffer of 64-byte SimHash signatures, then sending up to <code>k=8</code> draft tokens to the target model for a single <code>q = k + 1</code> verification pass on the GPU.</p>
+        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses 24.9 MiB of RAM per session, needs no draft model, and adds zero VRAM.</p>
 
-<p>Exact prompt lookup breaks whenever a renamed key, changed integer, or refactored identifier interrupts a 3-token or 4-token suffix. Bitspec recovers those near-matches on CPU using hardware <code>POPCNT</code> while keeping lookup latency around 5 to 11 us per query, under 0.13% of an 8.3 ms decode step.</p>
+<p>On each step, it looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware <code>POPCNT</code> in a few microseconds.</p>
 
 <h2 id="architecture">Architecture</h2>
 
 <p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec v2 cascade architecture"></p>
 
-<p>Each query walks a 4-tier cascade from highest precision to lowest, stopping at the first tier that produces a continuation:</p>
+<p>Every query walks four tiers from highest precision to lowest and stops at the first hit:</p>
 
 <ol>
-  <li>Tier 1a: Exact 4-gram (<code>O(1)</code> open-addressed hash lookup)</li>
-  <li>Tier 1b: Exact 3-gram (<code>O(1)</code> open-addressed hash lookup)</li>
-  <li>Tier 2: 64-byte SimHash (linear scan over <code>2K</code> slots using <code>POPCNT</code>, Hamming distance <code>d &lt;= 120</code> out of 512 bits)</li>
-  <li>Tier 3: Exact 2-gram (<code>O(1)</code> open-addressed hash lookup)</li>
+  <li>Exact 4-gram (<code>O(1)</code> open-addressed hash lookup)</li>
+  <li>Exact 3-gram (<code>O(1)</code> open-addressed hash lookup)</li>
+  <li>64-byte SimHash (linear scan over <code>2K</code> slots, Hamming distance <code>d &lt;= 120</code> of 512 bits)</li>
+  <li>Exact 2-gram (<code>O(1)</code> open-addressed hash lookup)</li>
 </ol>
 
-<p>Each SimHash signature packs <code>8 x uint64</code> (512 bits) computed over an 8-token suffix window with exponentially increasing weights <code>{2, 3, 4, 6, 9, 13, 19, 28}</code> so recent tokens dominate similarity without requiring an exact match.</p>
+<p>Each SimHash signature packs 512 bits over an 8-token suffix, weighting recent tokens more heavily so nearby edits stay within the distance cutoff.</p>
 
-<p>Placing Tier 2 SimHash before Tier 3 exact 2-gram keeps fuzzy recall intact on structured output. Short 2-token syntax pairs like quotes, colons, and braces collide frequently in JSON and YAML and preempt valid near-matches when checked first. On <code>structured_edit</code>, putting 2-gram after SimHash scored <code>505.27 tok/s</code> with <code>113</code> accepted SimHash tokens, compared to <code>486.85 tok/s</code> and <code>50</code> accepted tokens with 2-gram before SimHash. For open-ended prose where fuzzy drafts rarely verify, an adaptive cooldown skips SimHash for 6 steps after 2 consecutive zero-acceptance drafts.</p>
+<p>SimHash runs before exact 2-gram for a simple reason. Short 2-token syntax pairs like quotes, colons, and braces collide constantly in JSON and YAML. Checking them first steals matches from SimHash and cuts accepted draft lengths on structured edits. On open-ended prose where fuzzy drafts rarely verify, a short cooldown skips SimHash for 6 steps after 2 consecutive misses.</p>
 
-<p>The rolling session index splits memory into <code>512K</code> exact hash slots and <code>2K</code> fuzzy SimHash slots (<code>24.90 MiB/session</code>). Two design rules govern that split:</p>
+<p>The session index splits into 512K exact hash slots and 2K fuzzy SimHash slots (<code>24.90 MiB/session</code>).</p>
 
 <ul>
-  <li>Exact tables need capacity on long contexts. At 100K+ tokens, a <code>64K</code> exact table collides enough to drop 4-gram share from 72.2% to 56.1% and cut revisit speed by 14.1%. Raising exact capacity to <code>512K</code> avoids those collisions; doubling again to <code>1M</code> adds only 0.37% throughput while doubling RAM to <code>48.90 MiB</code>.</li>
-  <li>The fuzzy ring works best small. On a 115,083-token repo trace with a 512K exact table, <code>2K</code> fuzzy slots ran at <code>348.3 tok/s</code> with <code>2.84 us/q</code> miss latency. Growing the ring to <code>32K</code> dropped throughput to <code>344.5 tok/s</code> and pushed miss latency to <code>41.01 us/q</code> because stale near-matches fail verification and lengthen the linear scan.</li>
+  <li>Exact tables need room on long contexts so hash collisions do not crowd out 4-gram matches.</li>
+  <li>The fuzzy ring works best small. Older near-matches rarely verify and only make the linear scan slower.</li>
 </ul>
 
-<p>In persistent mode (<code>Bitspec v2</code>), <code>-1</code> sentinel tokens mark prompt boundaries inside the shared index so n-grams never span across unrelated prompts. The index clears at session boundaries to keep state isolated per session.</p>
+<p>In persistent mode (<code>Bitspec v2</code>), <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
 
 <h2 id="benchmarks">Benchmarks</h2>
 
 <p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart"></p>
 
-<p>All numbers below come from one offline Linux host with an NVIDIA GeForce RTX 5060 Ti (<code>16,311 MiB</code> VRAM, <code>sm_120</code>, 448 GB/s bandwidth) running <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 at greedy <code>T=0</code>, <code>max_new_tokens=192</code>, <code>k=8</code>, <code>B=1</code>, and a 2,048-token context limit. The suite contains 50 real-trace prompts (5 suites of 10 sequential prompts grounded in repo code, docs, structured templates, and tool-call traces). During this GPU run, Skyfall Bitspec v2 used 512K exact and 8K fuzzy slots (<code>25.33 MiB</code> CPU RAM); the default configuration is 512K exact and 2K fuzzy (<code>24.90 MiB</code>).</p>
+<p>All runs below used <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 on an RTX 5060 Ti (greedy <code>T=0</code>, <code>B=1</code>, <code>k=8</code>, 2,048-token context) across 50 real-trace prompts covering repo code, docs, structured templates, and tool-call traces.</p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
@@ -126,7 +126,9 @@
   </table>
 </div>
 
-<p>On the remaining two suites, throughput (tok/s) was <code>190.36</code> / <code>187.59</code> for Skyfall Bitspec v2 (<code>rag_qa</code> / <code>coding_repo</code>), <code>192.50</code> / <code>200.09</code> for v1, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
+<p>On the remaining two suites (<code>rag_qa</code> / <code>coding_repo</code>), throughput in tok/s was <code>190.36</code> / <code>187.59</code> for Skyfall Bitspec v2, <code>192.50</code> / <code>200.09</code> for v1, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
+
+<p>Persistent <code>Bitspec v2</code> leads overall against both <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code>, with the widest margins on repeated structured edits and sequential tool calls. When prompts jump across unrelated files, it trails ephemeral <code>v1</code> slightly because of occasional cross-prompt false positives, while staying ahead of the other engines.</p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
@@ -167,25 +169,23 @@
   </table>
 </div>
 
-<p><code>no_spec</code> baselines were <code>119.53 tok/s</code> for Skyfall Bitspec, <code>117.34 tok/s</code> for <code>SGLang 1.0.1</code> (Radix ON), and <code>116.82 tok/s</code> for <code>vLLM 0.36.0</code> (prefix caching ON). Persistent <code>Bitspec v2</code> leads overall by <code>+12.2%</code> over <code>vLLM 0.36.0</code> and <code>+13.5%</code> over <code>SGLang 1.0.1</code>. Recurring structure drives the margin: <code>+31.0%</code> vs vLLM and <code>+27.4%</code> vs SGLang on <code>general_structured</code>, and <code>+59.2%</code> vs vLLM and <code>+20.1%</code> vs SGLang on <code>agent_tool_calls</code>. On suites that jump between unrelated files, <code>Bitspec v2</code> trails ephemeral <code>v1</code> slightly (<code>coding_repo</code> <code>-6.2%</code>, <code>rag_qa</code> <code>-1.1%</code>) due to occasional cross-prompt false positives, while staying ahead of both vLLM and SGLang.</p>
+<p>Because the drafter lives in CPU RAM, Skyfall keeps GPU memory flat and starts up much faster than the full serving stacks. On a separate 12-prompt kernel benchmark (<code>structured_edit</code>, static KV cache with Triton FlashDecoding and BF16 GEMV kernels), Skyfall Bitspec hit <code>604.78 tok/s</code> and <code>84.6%</code> MBU.</p>
 
-<p>Footprint and startup stay compact because Bitspec adds zero model weights to GPU memory: <code>3,114.7 MiB</code> (<code>3.1 GiB</code>) VRAM vs <code>13.0 GiB</code> for <code>vLLM</code> and <code>14.1 GiB</code> for <code>SGLang</code>, with <code>1.75 s</code> CUDA graph capture (<code>4.24 s</code> total init) vs <code>32.38 s</code> and <code>62.31 s</code>.</p>
-
-<p>On the separate 12-prompt kernel benchmark (1,024-token context limit, static KV cache with Triton FlashDecoding and custom BF16 GEMV kernels), Skyfall Bitspec reached <code>247.96 tok/s</code> overall (<code>2.020x</code>), <code>604.78 tok/s</code> on <code>structured_edit</code>, and <code>84.6%</code> MBU (<code>8.15 ms/tok</code> against a <code>6.89 ms/tok</code> weight-read roofline) in <code>3,019.3 MiB</code> VRAM and <code>1.09 s</code> capture, ahead of <code>vLLM 0.36.0</code> at <code>235.14 tok/s</code> (<code>532.14</code> on <code>structured_edit</code>).</p>
+<p><em>(During the 50-prompt GPU run, Skyfall Bitspec v2 used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)</em></p>
 
 <h2 id="hybrid-and-deltanet-state-rollback">Hybrid and DeltaNet state rollback</h2>
 
-<p>Pure attention models roll back rejected draft tokens by truncating the KV cache length to the accepted prefix. Hybrid architectures that include Gated DeltaNet layers and <code>conv1d</code> buffers (such as <code>Qwen3.5</code>) also carry recurrent state that mutates during the <code>q = k + 1</code> verify pass and does not revert when KV lengths shrink.</p>
+<p>Pure attention models roll back rejected drafts by truncating the KV cache to the accepted prefix. Hybrid models with Gated DeltaNet layers and <code>conv1d</code> buffers (such as <code>Qwen3.5</code>) also carry recurrent state that mutates during verification and does not revert on truncation.</p>
 
-<p>For those models, Bitspec snapshots the pre-verify recurrent and <code>conv1d</code> state before verification. When a draft is only partially accepted, it restores the snapshot and replays <code>[0, commit_len)</code> so rejected tokens leave zero residual state. That rollback path verified at <code>12/12</code> exact parity against <code>no_spec</code> decoding. Pure attention models such as <code>Glimmer</code> require only KV length truncation.</p>
+<p>For those models, Skyfall snapshots the recurrent and <code>conv1d</code> state before each verify pass. On a partial accept, it restores the snapshot and replays the accepted prefix so rejected tokens leave no trace. That path verified at <code>12/12</code> exact parity against <code>no_spec</code> decoding. Pure attention models like <code>Glimmer</code> only need KV length truncation.</p>
 
 <h2 id="scope-and-limitations">Scope and limitations</h2>
 
 <ul>
-  <li>All numbers cover single-stream decoding (<code>B=1</code>). Concurrent batching changes the cost of <code>q = k + 1</code> verification relative to single-token decode.</li>
-  <li>The <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code> comparison covers <code>Qwen/Qwen2.5-1.5B-Instruct</code> BF16 on one RTX 5060 Ti across <code>50</code> real-trace prompts (<code>12</code> prompts for the roofline run).</li>
-  <li>Exact greedy match against each engine's own <code>no_spec</code> output landed at <code>31/50</code> for Bitspec v1, Bitspec v2, and <code>vLLM 0.36.0</code>, and <code>29/50</code> for <code>SGLang 1.0.1</code>, due to BF16 tile-rounding near-ties between <code>seq_len=9</code> verify and <code>seq_len=1</code> decode matmuls.</li>
-  <li>The <code>2K</code> fuzzy SimHash ring uses a linear scan over <code>POPCNT</code> distances, so miss latency scales linearly with ring size (<code>2.84 us/q</code> at <code>2K</code> up to <code>41.01 us/q</code> at <code>32K</code>).</li>
+  <li>Single-stream decoding (<code>B=1</code>) only. Larger batch sizes change the cost of verification relative to single-token decode.</li>
+  <li>The <code>vLLM</code> and <code>SGLang</code> comparison covers <code>Qwen/Qwen2.5-1.5B-Instruct</code> BF16 on one RTX 5060 Ti across 50 prompts.</li>
+  <li>Exact greedy match against each engine's own <code>no_spec</code> output landed around <code>31/50</code> (<code>29/50</code> for <code>SGLang</code>) due to BF16 tile-rounding near-ties between verify and single-token matmuls.</li>
+  <li>The <code>2K</code> SimHash ring uses a linear scan, so miss latency grows linearly with ring size (<code>2.84 us/q</code> at <code>2K</code> up to <code>41.01 us/q</code> at <code>32K</code>).</li>
 </ul>
 
       </article>
