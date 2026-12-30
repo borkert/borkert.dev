@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Outrunning vLLM and SGLang without a draft model · Chris Borkert</title>
+  <title>BitSpec: training-free speculative decoding in 25 MB of RAM · Chris Borkert</title>
   <meta name="description" content="Benchmarking BitSpec (exact n-gram hash tables plus a 64-byte SimHash POPCNT fallback) against vLLM 0.36.0 and SGLang 1.0.1 on Qwen2.5-1.5B-Instruct BF16 on an RTX 5060 Ti: 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM, +13.5% vs SGLang), 3.1 GiB VRAM, and two bugs caught along the way.">
   <meta name="author" content="Chris Borkert">
   <link rel="canonical" href="https://borkert.dev/posts/bitspec-vs-vllm-and-sglang.html">
 
   <!-- Open Graph -->
-  <meta property="og:title" content="Outrunning vLLM and SGLang without a draft model">
+  <meta property="og:title" content="BitSpec: training-free speculative decoding in 25 MB of RAM">
   <meta property="og:description" content="Benchmarking BitSpec (exact n-gram hash tables plus a 64-byte SimHash POPCNT fallback) against vLLM 0.36.0 and SGLang 1.0.1 on Qwen2.5-1.5B-Instruct BF16 on an RTX 5060 Ti: 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM, +13.5% vs SGLang), 3.1 GiB VRAM, and two bugs caught along the way.">
   <meta property="og:url" content="https://borkert.dev/posts/bitspec-vs-vllm-and-sglang.html">
   <meta property="og:type" content="article">
@@ -42,7 +42,7 @@
     <main id="main">
       <article class="post-content">
         <header class="post-header">
-          <h1 class="vbg-title">Outrunning vLLM and SGLang without a draft model</h1>
+          <h1 class="vbg-title">BitSpec: training-free speculative decoding in 25 MB of RAM</h1>
           <div class="post-meta">By Chris Borkert · December 30, 2026</div>
         </header>
 

@@ -1,5 +1,5 @@
 ---
-title: "Outrunning vLLM and SGLang without a draft model"
+title: "BitSpec: training-free speculative decoding in 25 MB of RAM"
 description: "Benchmarking BitSpec (exact n-gram hash tables plus a 64-byte SimHash POPCNT fallback) against vLLM 0.36.0 and SGLang 1.0.1 on Qwen2.5-1.5B-Instruct BF16 on an RTX 5060 Ti: 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM, +13.5% vs SGLang), 3.1 GiB VRAM, and two bugs caught along the way."
 author: Chris Borkert
 ---
