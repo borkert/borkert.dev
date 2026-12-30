@@ -1,5 +1,5 @@
 ---
-title: "Bitspec: training-free speculative decoding in 25 MB of RAM"
+title: "Bitspec: training-free speculative decoding in 25 MB"
 description: "Architecture and benchmarks for Bitspec on Minimodels' Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti."
 author: Chris Borkert
 ---

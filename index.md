@@ -2,7 +2,7 @@
 
 [GitHub](https://github.com/digplan) · [Email](mailto:chris@borkert.dev)
 
-- [Bitspec: training-free speculative decoding in 25 MB of RAM](/posts/bitspec-training-free-speculative-decoding.html)
+- [Bitspec: training-free speculative decoding in 25 MB](/posts/bitspec-training-free-speculative-decoding.html)
 - [Beating 560M-Class Embedding Models with a 38M Domain Encoder and uint64 Bitmaps](/posts/beating-568m-embeddings-with-a-38m-model-and-uint64-bitmaps.html)
 - [96.38 Capability and 0.80% ECE on JevBench Public with Gemma 4 31B and Skyfall](/posts/jevbench-public-gemma-4-31b-skyfall.html)
 - [Google Antigravity: 26%–58% Token Savings on Gemini 4 Carbon using Neural Log Filtering](/posts/google-antigravity-gemini-4-carbon-neural-log-filtering.html)
