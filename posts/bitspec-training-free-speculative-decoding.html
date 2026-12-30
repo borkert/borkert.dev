@@ -52,7 +52,7 @@
 
 <h2 id="architecture">Architecture</h2>
 
-<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec v2 cascade architecture"></p>
+<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec cascade architecture"></p>
 
 <p>Every query walks four tiers from highest precision to lowest and stops at the first hit:</p>
 
@@ -74,7 +74,7 @@
   <li>The fuzzy ring works best small. Older near-matches rarely verify and only make the linear scan slower.</li>
 </ul>
 
-<p>In persistent mode (<code>Bitspec v2</code>), <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
+<p>In persistent mode, <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
 
 <h2 id="benchmarks">Benchmarks</h2>
 
@@ -95,14 +95,14 @@
     </thead>
     <tbody>
       <tr>
-        <th scope="row">Skyfall Bitspec v2</th>
+        <th scope="row">Skyfall Bitspec (persistent)</th>
         <td class="vbg-numeric">203.21 (1.70x)</td>
         <td class="vbg-numeric">416.40</td>
         <td class="vbg-numeric">267.83</td>
         <td class="vbg-numeric">152.45</td>
       </tr>
       <tr>
-        <th scope="row">Skyfall Bitspec v1</th>
+        <th scope="row">Skyfall Bitspec (per-prompt)</th>
         <td class="vbg-numeric">194.57 (1.63x)</td>
         <td class="vbg-numeric">336.90</td>
         <td class="vbg-numeric">178.02</td>
@@ -126,9 +126,9 @@
   </table>
 </div>
 
-<p>On the remaining two suites (<code>rag_qa</code> / <code>coding_repo</code>), throughput in tok/s was <code>190.36</code> / <code>187.59</code> for Skyfall Bitspec v2, <code>192.50</code> / <code>200.09</code> for v1, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
+<p>On the remaining two suites (<code>rag_qa</code> / <code>coding_repo</code>), throughput in tok/s was <code>190.36</code> / <code>187.59</code> for persistent Skyfall Bitspec, <code>192.50</code> / <code>200.09</code> for per-prompt, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
 
-<p>Persistent <code>Bitspec v2</code> leads overall against both <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code>, with the widest margins on repeated structured edits and sequential tool calls. When prompts jump across unrelated files, it trails ephemeral <code>v1</code> slightly because of occasional cross-prompt false positives, while staying ahead of the other engines.</p>
+<p>Persistent <code>Bitspec</code> leads overall against both <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code>, with the widest margins on repeated structured edits and sequential tool calls. When prompts jump across unrelated files, it trails per-prompt indexing slightly because of occasional cross-prompt false positives, while staying ahead of the other engines.</p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
@@ -142,13 +142,13 @@
     </thead>
     <tbody>
       <tr>
-        <th scope="row">Skyfall Bitspec v2</th>
+        <th scope="row">Skyfall Bitspec (persistent)</th>
         <td class="vbg-numeric">3,114.7 MiB</td>
         <td class="vbg-numeric">1.75 s (4.24 s total)</td>
         <td class="vbg-numeric">31/50</td>
       </tr>
       <tr>
-        <th scope="row">Skyfall Bitspec v1</th>
+        <th scope="row">Skyfall Bitspec (per-prompt)</th>
         <td class="vbg-numeric">3,114.7 MiB</td>
         <td class="vbg-numeric">1.75 s (4.24 s total)</td>
         <td class="vbg-numeric">31/50</td>
@@ -171,7 +171,7 @@
 
 <p>Because the drafter lives in CPU RAM, Skyfall keeps GPU memory flat and starts up much faster than the full serving stacks. On a separate 12-prompt kernel benchmark (<code>structured_edit</code>, static KV cache with Triton FlashDecoding and BF16 GEMV kernels), Skyfall Bitspec hit <code>604.78 tok/s</code> and <code>84.6%</code> MBU.</p>
 
-<p><em>(During the 50-prompt GPU run, Skyfall Bitspec v2 used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)</em></p>
+<p><em>(During the 50-prompt GPU run, persistent Skyfall Bitspec used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)</em></p>
 
 <h2 id="hybrid-and-deltanet-state-rollback">Hybrid and DeltaNet state rollback</h2>
 
