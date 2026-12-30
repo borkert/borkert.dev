@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Outrunning vLLM and SGLang without a draft model · Chris Borkert</title>
+  <meta name="description" content="Benchmarking BitSpec (exact n-gram hash tables plus a 64-byte SimHash POPCNT fallback) against vLLM 0.36.0 and SGLang 1.0.1 on Qwen2.5-1.5B-Instruct BF16 on an RTX 5060 Ti: 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM, +13.5% vs SGLang), 3.1 GiB VRAM, and two bugs caught along the way.">
+  <meta name="author" content="Chris Borkert">
+  <link rel="canonical" href="https://borkert.dev/posts/bitspec-vs-vllm-and-sglang.html">
+
+  <!-- Open Graph -->
+  <meta property="og:title" content="Outrunning vLLM and SGLang without a draft model">
+  <meta property="og:description" content="Benchmarking BitSpec (exact n-gram hash tables plus a 64-byte SimHash POPCNT fallback) against vLLM 0.36.0 and SGLang 1.0.1 on Qwen2.5-1.5B-Instruct BF16 on an RTX 5060 Ti: 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM, +13.5% vs SGLang), 3.1 GiB VRAM, and two bugs caught along the way.">
+  <meta property="og:url" content="https://borkert.dev/posts/bitspec-vs-vllm-and-sglang.html">
+  <meta property="og:type" content="article">
+
+  <!-- Theme Color -->
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+
+  <!-- Geist Typography (Vercel Brand Guideline) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" referrerpolicy="no-referrer">
+
+  <!-- Vercel Brand Stylesheet -->
+  <link rel="stylesheet" href="/assets/vercel-brand.css?v=2">
+  <link rel="stylesheet" href="/styles.css?v=2">
+</head>
+<body class="vbg-report">
+  <div class="vbg-shell">
+    <a class="vbg-skip-link" href="#main">Skip to main content</a>
+
+    <header class="vbg-header">
+      <div class="vbg-masthead">
+        <div class="vbg-identity">
+          <a href="/" class="site-link-mono">← borkert.dev</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <article class="post-content">
+        <header class="post-header">
+          <h1 class="vbg-title">Outrunning vLLM and SGLang without a draft model</h1>
+          <div class="post-meta">By Chris Borkert · December 30, 2026</div>
+        </header>
+
+        <p>Speculative decoding usually asks for a second model. You pick a smaller draft model, load its weights into VRAM, keep its tokenizer aligned with the target, and give up memory budget before generating a single token. Prompt lookup decoding skips the draft model by copying continuations straight out of the prompt or prior output. That works well until a renamed key, changed integer, or refactored identifier breaks the exact 3-token or 4-token suffix match.</p>
+
+<p>BitSpec tries to recover those broken matches for free on the CPU. It keeps three open-addressed hash tables for exact 4-gram, 3-gram, and 2-gram lookups alongside a ring buffer of 64-byte (8 x uint64) SimHash signatures computed over an 8-token suffix window with exponentially increasing weights <code>{2, 3, 4, 6, 9, 13, 19, 28}</code>. On a query, it checks exact tables first, then scans the SimHash ring with hardware <code>POPCNT</code> (<code>__builtin_popcountll</code>) against a Hamming distance cutoff of 120 out of 512 bits. The lookup order is <code>4g -&gt; 3g -&gt; SimHash -&gt; 2g</code>.</p>
+
+<p>Putting 2-gram behind SimHash was not my first guess, and testing it backward showed why it matters. On a 98.83 tok/s CUDA-graphed runner, running 2-gram before SimHash dropped <code>structured_edit</code> from 491.04 tok/s (no 2-gram tier at all) down to 486.85 tok/s. Short 2-token syntax pairs like quotes, colons, and braces match spuriously in JSON and YAML, stealing 15 fuzzy hits and cutting SimHash accepted tokens from 113 to 50. Moving 2-gram behind SimHash kept all 30 fuzzy hits (113 accepted tokens) and lifted <code>structured_edit</code> to 505.27 tok/s. On open-ended prose where fuzzy drafts keep missing, an adaptive cooldown skips SimHash for 6 steps after 2 consecutive zero-acceptance drafts.</p>
+
+<hr>
+
+<h2 id="the-numbers-on-an-rtx-5060-ti">The numbers on an RTX 5060 Ti</h2>
+
+<p>Everything ran on one offline Linux box (<code>lin</code>) with an NVIDIA GeForce RTX 5060 Ti (16,311 MiB VRAM, <code>sm_120</code>, 448 GB/s memory bandwidth, driver 620.73.04) at <code>$0.00</code> cloud spend. The model is <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16, greedy <code>T=0</code>, <code>max_new_tokens=192</code>, draft length <code>k=8</code>, batch size <code>B=1</code>.</p>
+
+<p>On the earlier 12-prompt sweep (2,169 emitted tokens, <code>max_seq=1024</code>), my static-KV runner (<code>a5_gemv_bthd</code>, named BitSpec Fast) beat <code>vLLM 0.36.0</code>'s best tuned n-gram config (<code>min=2, max=4, k=8</code>):</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Stack (<code>n=12</code>, BF16)</th>
+        <th scope="col" class="vbg-numeric"><code>no_spec</code> tok/s</th>
+        <th scope="col" class="vbg-numeric">Spec overall tok/s (speedup)</th>
+        <th scope="col" class="vbg-numeric"><code>structured_edit</code></th>
+        <th scope="col" class="vbg-numeric"><code>rag_code_refactor</code></th>
+        <th scope="col" class="vbg-numeric"><code>free_form_prose</code></th>
+        <th scope="col" class="vbg-numeric">Exact match</th>
+        <th scope="col" class="vbg-numeric">Capture / init</th>
+        <th scope="col" class="vbg-numeric">Peak VRAM</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row"><code>vLLM 0.36.0</code> (ngram)</th>
+        <td class="vbg-numeric">117.51</td>
+        <td class="vbg-numeric">235.14 (2.001x)</td>
+        <td class="vbg-numeric">532.14</td>
+        <td class="vbg-numeric">294.96</td>
+        <td class="vbg-numeric">138.45</td>
+        <td class="vbg-numeric">6/12</td>
+        <td class="vbg-numeric">33.80 to 86.12 s</td>
+        <td class="vbg-numeric">12,892 to 14,332 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row">BitSpec Fast (<code>a5_gemv_bthd</code>)</th>
+        <td class="vbg-numeric">122.76</td>
+        <td class="vbg-numeric">247.96 (2.020x)</td>
+        <td class="vbg-numeric">604.78</td>
+        <td class="vbg-numeric">317.91</td>
+        <td class="vbg-numeric">142.54</td>
+        <td class="vbg-numeric">9/12</td>
+        <td class="vbg-numeric">1.09 s</td>
+        <td class="vbg-numeric">3,019.3 MiB</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>That <code>no_spec</code> baseline mattered more than the draft logic. On the first run against Hugging Face eager decoding (38.28 tok/s), BitSpec's relative speedup matched vLLM's to within 1.2% overall. Raw throughput only caught up after replacing an explicit BF16 attention mask (which skipped FlashAttention and scanned all 1,024 KV slots) with Triton FlashDecoding, fused RoPE and KV writes, fused residual add with RMSNorm, packed SwiGLU, a two-stage fused <code>lm_head</code> plus argmax, and custom Triton BF16 GEMV kernels for <code>M=1</code>. On <code>gate_up</code> (55 MB, larger than the 32 MB L2 cache), Triton GEMV dropped latency from 145.58 us to 133.30 us (92.2% MBU). End to end, <code>a5_gemv_bthd</code> hit 84.6% MBU (8.15 ms/tok) against a 6.89 ms/tok (145.1 tok/s) pure weight-read roofline.</p>
+
+<p>To check whether those numbers held up on messier prompts, I ran a 50-prompt real-trace suite (<code>traces.json</code>: 5 suites of 10 sequential prompts grounded in repo code, docs, structured templates, and tool-call traces, <code>max_seq=2048</code>). This time I added <code>SGLang 1.0.1</code> (<code>NGRAM</code>, <code>k=8</code>, BFS, Radix ON) alongside <code>vLLM 0.36.0</code> (prefix caching ON), and added BitSpec v2, which keeps the index persistent across sequential prompts in a session (<code>exact=512K, fuzzy=8K</code> during this GPU run):</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Engine (<code>n=50</code>, BF16)</th>
+        <th scope="col" class="vbg-numeric">Overall tok/s (speedup)</th>
+        <th scope="col" class="vbg-numeric"><code>general_structured</code></th>
+        <th scope="col" class="vbg-numeric"><code>coding_repo</code></th>
+        <th scope="col" class="vbg-numeric"><code>rag_qa</code></th>
+        <th scope="col" class="vbg-numeric"><code>agent_tool_calls</code></th>
+        <th scope="col" class="vbg-numeric"><code>general_prose</code></th>
+        <th scope="col" class="vbg-numeric">Exact match</th>
+        <th scope="col" class="vbg-numeric">Capture / init</th>
+        <th scope="col" class="vbg-numeric">Peak VRAM</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">BitSpec v2 (persistent)</th>
+        <td class="vbg-numeric">203.21 (1.700x)</td>
+        <td class="vbg-numeric">416.40</td>
+        <td class="vbg-numeric">187.59</td>
+        <td class="vbg-numeric">190.36</td>
+        <td class="vbg-numeric">267.83</td>
+        <td class="vbg-numeric">152.45</td>
+        <td class="vbg-numeric">31/50</td>
+        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
+        <td class="vbg-numeric">3,114.7 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row">BitSpec v1 (ephemeral)</th>
+        <td class="vbg-numeric">194.57 (1.628x)</td>
+        <td class="vbg-numeric">336.90</td>
+        <td class="vbg-numeric">200.09</td>
+        <td class="vbg-numeric">192.50</td>
+        <td class="vbg-numeric">178.02</td>
+        <td class="vbg-numeric">149.52</td>
+        <td class="vbg-numeric">31/50</td>
+        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
+        <td class="vbg-numeric">3,114.7 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>vLLM 0.36.0</code> (ngram)</th>
+        <td class="vbg-numeric">181.18 (1.551x)</td>
+        <td class="vbg-numeric">317.81</td>
+        <td class="vbg-numeric">183.60</td>
+        <td class="vbg-numeric">184.02</td>
+        <td class="vbg-numeric">168.26</td>
+        <td class="vbg-numeric">137.59</td>
+        <td class="vbg-numeric">31/50</td>
+        <td class="vbg-numeric">32.38 s</td>
+        <td class="vbg-numeric">13,000.0 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>SGLang 1.0.1</code> (<code>NGRAM</code>)</th>
+        <td class="vbg-numeric">179.09 (1.526x)</td>
+        <td class="vbg-numeric">326.79</td>
+        <td class="vbg-numeric">179.38</td>
+        <td class="vbg-numeric">170.41</td>
+        <td class="vbg-numeric">223.07</td>
+        <td class="vbg-numeric">131.36</td>
+        <td class="vbg-numeric">29/50</td>
+        <td class="vbg-numeric">62.31 s</td>
+        <td class="vbg-numeric">14,065.0 MiB</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>The <code>no_spec</code> baselines here were 119.53 tok/s for BitSpec Fast, 117.34 for <code>SGLang 1.0.1</code>, and 116.82 for <code>vLLM 0.36.0</code>. Persistent BitSpec v2 beat vLLM by 12.2% and SGLang by 13.5% overall. Repeated structure drove the lead: <code>general_structured</code> reached +31.0% vs vLLM (+27.4% vs SGLang), and <code>agent_tool_calls</code> reached +59.2% vs vLLM (+20.1% vs SGLang). Prose stayed ahead of ephemeral v1 (152.45 vs 149.52 tok/s).</p>
+
+<p>Persistence lost ground on suites that jump across unrelated files. On <code>coding_repo</code> (-6.2% vs v1) and <code>rag_qa</code> (-1.1% vs v1), cross-prompt lookup latency rose from roughly 5 us to 8.89 to 10.56 us and produced occasional false-positive drafts. BitSpec v2 still beat vLLM and SGLang on both suites, used 25.33 MiB of CPU RAM for the <code>512K/8K</code> index, and kept lookup cost under 0.13% of an 8.3 ms decode step.</p>
+
+<hr>
+
+<h2 id="two-lessons-i-learned-the-hard-way">Two lessons I learned the hard way</h2>
+
+<h3 id="a-smaller-fuzzy-buffer-won">A smaller fuzzy buffer won</h3>
+
+<p>When moving from per-prompt indexes to a persistent session index, I assumed a bigger SimHash ring would catch more cross-prompt near-matches. A CPU-only causal sweep (<code>exact_cap</code> from 64K to 1M, <code>fuzzy_cap</code> from 2K to 32K) across <code>traces.json</code> and a 115,083-token repo stress test (<code>stress_120k</code>) showed the opposite.</p>
+
+<p>At 100K+ tokens, the exact hash table needs room. A 64K exact table suffered collisions that dropped <code>exact4</code> share from 72.2% to 56.1% and cut post-100K revisit speed from 760.7 to 653.6 tok/s (-14.1%). Upgrading to 512K recovered nearly all of it; going to 1M added only 0.37% overall (348.3 to 349.6 tok/s) while doubling RAM from 24.90 to 48.90 MiB.</p>
+
+<p>For the fuzzy ring, smaller won at every <code>exact_cap</code>. At <code>exact=512K</code> on <code>stress_120k</code>, expanding <code>fuzzy_cap</code> from 2K to 32K dropped <code>tok/s</code> from 348.3 to 344.5 while miss latency scaled linearly from 2.84 us/q (2K) to 5.50 (4K), 10.28 (8K), 20.46 (16K), and 41.01 us/q (32K). Large fuzzy rings hold stale near-matches that fail verification and slow down miss scans. Even on <code>traces.json</code>, <code>512K/2K</code> tied or beat <code>4K</code> and <code>8K</code> (189.2 vs 188.8 and 189.0 tok/s; 1.10 vs 1.53 and 1.77 us/q). The default I recommend for <code>skyfall.cpp</code> is <code>512K</code> exact and <code>2K</code> fuzzy (24.90 MiB RAM per session).</p>
+
+<h3 id="the-deltanet-rollback-trap">The DeltaNet rollback trap</h3>
+
+<p>Before wrapping up the 12-prompt tests, I pointed native Skyfall v1.1.38 at a cached hybrid Gated DeltaNet model (<code>qwen35_4b_4bit</code>, <code>model.qwen</code>) through <code>/v1/solospec/generate</code>. Turning on exact n-gram lookup or BitSpec produced fast, silently wrong outputs:</p>
+
+<ul>
+  <li><code>no_spec</code> (97.87 tok/s): <code>...&quot;port&quot;:9443,...,&quot;timeout_ms&quot;:5000,&quot;region&quot;:&quot;us-east-1&quot;}</code></li>
+  <li><code>exact_ngram_4_d0</code> (101.51 tok/s): <code>...&quot;port&quot;:9,...,&quot;timeout_ms&quot;:5-east-1&quot;}</code></li>
+  <li><code>bitspec_full_d120</code> (222.83 tok/s): <code>...&quot;port&quot;:9443,...,&quot;timeout_ms&quot;:500,&quot;region&quot;:&quot;us-east-1&quot;}</code></li>
+</ul>
+
+<p>On <code>free_form_prose</code>, four rejected drafts pushed the hidden state into an early EOS at token 46 with zero accepted tokens. The bug sat in <code>Model::trim_cache()</code> (<code>skyfall.cpp:1312</code>). It truncates attention KV lengths after a rejected draft, but it does not snapshot or restore Gated DeltaNet's recurrent matrix or conv1d state. Every rejected draft left stale state behind for the rest of the generation.</p>
+
+<p>Skyfall already defaulted <code>default_bitspec_here = false</code> for <code>model.qwen</code> and <code>model.glimmer</code>, yet <code>/v1/solospec/generate</code> still let callers pass <code>bit_speculative: true</code>. Until recurrent state stashing is wired into BitSpec rollback, I added <code>ops::bitspec_supported_for_model(is_qwen, is_glimmer)</code> and <code>ops::validate_bitspec_mode(...)</code> in <code>skyfall.cpp</code>, returned <code>HTTP 400</code> on forced BitSpec requests for those architectures, closed a missing <code>!model.glimmer</code> guard in <code>use_bitspec_cot</code>, and added a check to <code>self_test</code>. Rebuilt and tested live on the RTX 5060 Ti, <code>bit_speculative: true</code> returns <code>HTTP 400</code> and <code>bit_speculative: false</code> returns <code>HTTP 200</code>.</p>
+
+<hr>
+
+<h2 id="limits">Limits</h2>
+
+<p>These results only cover single-stream decoding (<code>B=1</code>) of <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 on one RTX 5060 Ti. Concurrent batching shifts the cost of <code>k+1</code> verification relative to single-token decode, and larger or quantized models change both acceptance rates and bandwidth ceilings.</p>
+
+<p>The prompt suites are small (<code>n=12</code> and <code>n=50</code>). They verify kernel wins, tier ordering, and persistence trade-offs, not every production workload.</p>
+
+<p>Exact greedy match against each engine's own <code>no_spec</code> landed at <code>31/50</code> for BitSpec v1, BitSpec v2, and <code>vLLM 0.36.0</code>, and <code>29/50</code> for <code>SGLang 1.0.1</code>. That comes from BF16 tile-rounding near-ties: a <code>seq_len=9</code> verify matmul rounds slightly differently from a <code>seq_len=1</code> decode matmul and flips an occasional argmax tie.</p>
+
+<p>On the offline host, FlashInfer was disabled for <code>vLLM</code>, and vLLM's offline timings include roughly 20 to 30 ms of prefill per prompt. Separately, <code>torch._scaled_mm</code> FP8 returned <code>CUBLAS_STATUS_NOT_SUPPORTED</code> for <code>M=1</code> and <code>M=9</code> on <code>sm_120</code>, so beating the 6.89 ms/tok BF16 floor requires a custom Triton FP8 or INT8 weight-only GEMV kernel.</p>
+
+      </article>
+    </main>
+
+    <footer class="vbg-footer">
+      <div class="site-footer-brand">
+        <span class="site-logo-mark" aria-hidden="true">▲</span>
+        <span>Chris Borkert · <a href="https://github.com/digplan">github.com/digplan</a></span>
+      </div>
+      <div>
+        <a href="/" class="site-link-mono">borkert.dev</a>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/main.js?v=2"></script>
+</body>
+</html>
