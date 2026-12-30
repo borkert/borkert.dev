@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bitspec: training-free speculative decoding in 25 MB of RAM · Chris Borkert</title>
-  <meta name="description" content="Architecture and benchmarks for Bitspec: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
+  <meta name="description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
   <meta name="author" content="Chris Borkert">
   <link rel="canonical" href="https://borkert.dev/posts/bitspec-training-free-speculative-decoding.html">
 
   <!-- Open Graph -->
   <meta property="og:title" content="Bitspec: training-free speculative decoding in 25 MB of RAM">
-  <meta property="og:description" content="Architecture and benchmarks for Bitspec: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
+  <meta property="og:description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
   <meta property="og:url" content="https://borkert.dev/posts/bitspec-training-free-speculative-decoding.html">
   <meta property="og:type" content="article">
 
@@ -46,9 +46,9 @@
           <div class="post-meta">By Chris Borkert · December 30, 2026</div>
         </header>
 
-        <p>Bitspec is a training-free CPU drafter for speculative decoding that runs in 24.9 MiB of RAM per session with no draft model and no extra VRAM. It pairs open-addressed exact n-gram hash tables with a ring buffer of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single <code>q = k + 1</code> verification pass on the GPU.</p>
+        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It runs in 24.9 MiB of RAM per session with no draft model and no extra VRAM, pairing open-addressed exact n-gram hash tables with a ring buffer of 64-byte SimHash signatures, then sending up to <code>k=8</code> draft tokens to the target model for a single <code>q = k + 1</code> verification pass on the GPU.</p>
 
-<p>Exact prompt lookup breaks whenever a renamed key, changed integer, or refactored identifier interrupts a 3-token or 4-token suffix. Bitspec recovers those near-matches on CPU using hardware <code>POPCNT</code> (<code>__builtin_popcountll</code>) while keeping lookup latency around 5 to 11 us per query, under 0.13% of an 8.3 ms decode step.</p>
+<p>Exact prompt lookup breaks whenever a renamed key, changed integer, or refactored identifier interrupts a 3-token or 4-token suffix. Bitspec recovers those near-matches on CPU using hardware <code>POPCNT</code> while keeping lookup latency around 5 to 11 us per query, under 0.13% of an 8.3 ms decode step.</p>
 
 <h2 id="architecture">Architecture</h2>
 
@@ -71,7 +71,7 @@
 
 <ul>
   <li>Exact tables need capacity on long contexts. At 100K+ tokens, a <code>64K</code> exact table collides enough to drop 4-gram share from 72.2% to 56.1% and cut revisit speed by 14.1%. Raising exact capacity to <code>512K</code> avoids those collisions; doubling again to <code>1M</code> adds only 0.37% throughput while doubling RAM to <code>48.90 MiB</code>.</li>
-  <li>The fuzzy ring works best small. On a 115,083-token repo trace at <code>exact=512K</code>, <code>2K</code> fuzzy slots ran at <code>348.3 tok/s</code> with <code>2.84 us/q</code> miss latency. Growing the ring to <code>32K</code> dropped throughput to <code>344.5 tok/s</code> and pushed miss latency to <code>41.01 us/q</code> because stale near-matches fail verification and lengthen the linear scan.</li>
+  <li>The fuzzy ring works best small. On a 115,083-token repo trace with a 512K exact table, <code>2K</code> fuzzy slots ran at <code>348.3 tok/s</code> with <code>2.84 us/q</code> miss latency. Growing the ring to <code>32K</code> dropped throughput to <code>344.5 tok/s</code> and pushed miss latency to <code>41.01 us/q</code> because stale near-matches fail verification and lengthen the linear scan.</li>
 </ul>
 
 <p>In persistent mode (<code>Bitspec v2</code>), <code>-1</code> sentinel tokens mark prompt boundaries inside the shared index so n-grams never span across unrelated prompts. The index clears at session boundaries to keep state isolated per session.</p>
@@ -80,82 +80,98 @@
 
 <p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart"></p>
 
-<p>All numbers below come from one offline Linux host (<code>lin</code>) with an NVIDIA GeForce RTX 5060 Ti (<code>16,311 MiB</code> VRAM, <code>sm_120</code>, 448 GB/s bandwidth) running <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 at greedy <code>T=0</code>, <code>max_new_tokens=192</code>, <code>k=8</code>, <code>B=1</code>, and <code>max_seq=2048</code>. The suite contains 50 real-trace prompts (<code>traces.json</code>: 5 suites of 10 sequential prompts grounded in repo code, docs, structured templates, and tool-call traces). During this GPU run, <code>Bitspec v2</code> used <code>512K/8K</code> (<code>25.33 MiB</code> CPU RAM); the default configuration is <code>512K/2K</code> (<code>24.90 MiB</code>).</p>
+<p>All numbers below come from one offline Linux host with an NVIDIA GeForce RTX 5060 Ti (<code>16,311 MiB</code> VRAM, <code>sm_120</code>, 448 GB/s bandwidth) running <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 at greedy <code>T=0</code>, <code>max_new_tokens=192</code>, <code>k=8</code>, <code>B=1</code>, and a 2,048-token context limit. The suite contains 50 real-trace prompts (5 suites of 10 sequential prompts grounded in repo code, docs, structured templates, and tool-call traces). During this GPU run, Skyfall Bitspec v2 used 512K exact and 8K fuzzy slots (<code>25.33 MiB</code> CPU RAM); the default configuration is 512K exact and 2K fuzzy (<code>24.90 MiB</code>).</p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
     <thead>
       <tr>
-        <th scope="col">Engine (<code>n=50</code>, BF16)</th>
-        <th scope="col" class="vbg-numeric">Overall tok/s (speedup)</th>
-        <th scope="col" class="vbg-numeric"><code>general_structured</code></th>
-        <th scope="col" class="vbg-numeric"><code>agent_tool_calls</code></th>
-        <th scope="col" class="vbg-numeric"><code>rag_qa</code></th>
-        <th scope="col" class="vbg-numeric"><code>coding_repo</code></th>
-        <th scope="col" class="vbg-numeric"><code>general_prose</code></th>
-        <th scope="col" class="vbg-numeric">Exact match</th>
-        <th scope="col" class="vbg-numeric">Capture / init</th>
-        <th scope="col" class="vbg-numeric">Peak VRAM</th>
+        <th scope="col">Engine</th>
+        <th scope="col" class="vbg-numeric">Overall</th>
+        <th scope="col" class="vbg-numeric">Structured</th>
+        <th scope="col" class="vbg-numeric">Tools</th>
+        <th scope="col" class="vbg-numeric">Prose</th>
       </tr>
     </thead>
     <tbody>
       <tr>
-        <th scope="row">Bitspec v2 (persistent)</th>
-        <td class="vbg-numeric">203.21 (1.700x)</td>
+        <th scope="row">Skyfall Bitspec v2</th>
+        <td class="vbg-numeric">203.21 (1.70x)</td>
         <td class="vbg-numeric">416.40</td>
         <td class="vbg-numeric">267.83</td>
-        <td class="vbg-numeric">190.36</td>
-        <td class="vbg-numeric">187.59</td>
         <td class="vbg-numeric">152.45</td>
-        <td class="vbg-numeric">31/50</td>
-        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
-        <td class="vbg-numeric">3,114.7 MiB</td>
       </tr>
       <tr>
-        <th scope="row">Bitspec v1 (ephemeral)</th>
-        <td class="vbg-numeric">194.57 (1.628x)</td>
+        <th scope="row">Skyfall Bitspec v1</th>
+        <td class="vbg-numeric">194.57 (1.63x)</td>
         <td class="vbg-numeric">336.90</td>
         <td class="vbg-numeric">178.02</td>
-        <td class="vbg-numeric">192.50</td>
-        <td class="vbg-numeric">200.09</td>
         <td class="vbg-numeric">149.52</td>
-        <td class="vbg-numeric">31/50</td>
-        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
-        <td class="vbg-numeric">3,114.7 MiB</td>
       </tr>
       <tr>
-        <th scope="row"><code>vLLM 0.36.0</code> (ngram)</th>
-        <td class="vbg-numeric">181.18 (1.551x)</td>
+        <th scope="row"><code>vLLM 0.36.0</code></th>
+        <td class="vbg-numeric">181.18 (1.55x)</td>
         <td class="vbg-numeric">317.81</td>
         <td class="vbg-numeric">168.26</td>
-        <td class="vbg-numeric">184.02</td>
-        <td class="vbg-numeric">183.60</td>
         <td class="vbg-numeric">137.59</td>
-        <td class="vbg-numeric">31/50</td>
-        <td class="vbg-numeric">32.38 s</td>
-        <td class="vbg-numeric">13,000.0 MiB</td>
       </tr>
       <tr>
-        <th scope="row"><code>SGLang 1.0.1</code> (<code>NGRAM</code>)</th>
-        <td class="vbg-numeric">179.09 (1.526x)</td>
+        <th scope="row"><code>SGLang 1.0.1</code></th>
+        <td class="vbg-numeric">179.09 (1.53x)</td>
         <td class="vbg-numeric">326.79</td>
         <td class="vbg-numeric">223.07</td>
-        <td class="vbg-numeric">170.41</td>
-        <td class="vbg-numeric">179.38</td>
         <td class="vbg-numeric">131.36</td>
-        <td class="vbg-numeric">29/50</td>
-        <td class="vbg-numeric">62.31 s</td>
-        <td class="vbg-numeric">14,065.0 MiB</td>
       </tr>
     </tbody>
   </table>
 </div>
 
-<p><code>no_spec</code> baselines were <code>119.53 tok/s</code> for Bitspec Fast, <code>117.34 tok/s</code> for <code>SGLang 1.0.1</code> (Radix ON), and <code>116.82 tok/s</code> for <code>vLLM 0.36.0</code> (prefix caching ON). Persistent <code>Bitspec v2</code> leads overall by <code>+12.2%</code> over <code>vLLM 0.36.0</code> and <code>+13.5%</code> over <code>SGLang 1.0.1</code>. Recurring structure drives the margin: <code>+31.0%</code> vs vLLM and <code>+27.4%</code> vs SGLang on <code>general_structured</code>, and <code>+59.2%</code> vs vLLM and <code>+20.1%</code> vs SGLang on <code>agent_tool_calls</code>. On suites that jump between unrelated files, <code>Bitspec v2</code> trails ephemeral <code>v1</code> slightly (<code>coding_repo</code> <code>-6.2%</code>, <code>rag_qa</code> <code>-1.1%</code>) due to occasional cross-prompt false positives, while staying ahead of both vLLM and SGLang.</p>
+<p>On the remaining two suites, throughput (tok/s) was <code>190.36</code> / <code>187.59</code> for Skyfall Bitspec v2 (<code>rag_qa</code> / <code>coding_repo</code>), <code>192.50</code> / <code>200.09</code> for v1, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Engine</th>
+        <th scope="col" class="vbg-numeric">Peak VRAM</th>
+        <th scope="col" class="vbg-numeric">Init / capture</th>
+        <th scope="col" class="vbg-numeric">Exact match</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Skyfall Bitspec v2</th>
+        <td class="vbg-numeric">3,114.7 MiB</td>
+        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
+        <td class="vbg-numeric">31/50</td>
+      </tr>
+      <tr>
+        <th scope="row">Skyfall Bitspec v1</th>
+        <td class="vbg-numeric">3,114.7 MiB</td>
+        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
+        <td class="vbg-numeric">31/50</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>vLLM 0.36.0</code></th>
+        <td class="vbg-numeric">13,000.0 MiB</td>
+        <td class="vbg-numeric">32.38 s</td>
+        <td class="vbg-numeric">31/50</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>SGLang 1.0.1</code></th>
+        <td class="vbg-numeric">14,065.0 MiB</td>
+        <td class="vbg-numeric">62.31 s</td>
+        <td class="vbg-numeric">29/50</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p><code>no_spec</code> baselines were <code>119.53 tok/s</code> for Skyfall Bitspec, <code>117.34 tok/s</code> for <code>SGLang 1.0.1</code> (Radix ON), and <code>116.82 tok/s</code> for <code>vLLM 0.36.0</code> (prefix caching ON). Persistent <code>Bitspec v2</code> leads overall by <code>+12.2%</code> over <code>vLLM 0.36.0</code> and <code>+13.5%</code> over <code>SGLang 1.0.1</code>. Recurring structure drives the margin: <code>+31.0%</code> vs vLLM and <code>+27.4%</code> vs SGLang on <code>general_structured</code>, and <code>+59.2%</code> vs vLLM and <code>+20.1%</code> vs SGLang on <code>agent_tool_calls</code>. On suites that jump between unrelated files, <code>Bitspec v2</code> trails ephemeral <code>v1</code> slightly (<code>coding_repo</code> <code>-6.2%</code>, <code>rag_qa</code> <code>-1.1%</code>) due to occasional cross-prompt false positives, while staying ahead of both vLLM and SGLang.</p>
 
 <p>Footprint and startup stay compact because Bitspec adds zero model weights to GPU memory: <code>3,114.7 MiB</code> (<code>3.1 GiB</code>) VRAM vs <code>13.0 GiB</code> for <code>vLLM</code> and <code>14.1 GiB</code> for <code>SGLang</code>, with <code>1.75 s</code> CUDA graph capture (<code>4.24 s</code> total init) vs <code>32.38 s</code> and <code>62.31 s</code>.</p>
 
-<p>On the separate 12-prompt kernel benchmark (<code>max_seq=1024</code>, static-KV runner <code>a5_gemv_bthd</code> with Triton FlashDecoding and BF16 <code>M=1</code> GEMV kernels), Bitspec Fast reached <code>247.96 tok/s</code> overall (<code>2.020x</code>), <code>604.78 tok/s</code> on <code>structured_edit</code>, and <code>84.6%</code> MBU (<code>8.15 ms/tok</code> against a <code>6.89 ms/tok</code> weight-read roofline) in <code>3,019.3 MiB</code> VRAM and <code>1.09 s</code> capture, ahead of <code>vLLM 0.36.0</code> at <code>235.14 tok/s</code> (<code>532.14</code> on <code>structured_edit</code>).</p>
+<p>On the separate 12-prompt kernel benchmark (1,024-token context limit, static KV cache with Triton FlashDecoding and custom BF16 GEMV kernels), Skyfall Bitspec reached <code>247.96 tok/s</code> overall (<code>2.020x</code>), <code>604.78 tok/s</code> on <code>structured_edit</code>, and <code>84.6%</code> MBU (<code>8.15 ms/tok</code> against a <code>6.89 ms/tok</code> weight-read roofline) in <code>3,019.3 MiB</code> VRAM and <code>1.09 s</code> capture, ahead of <code>vLLM 0.36.0</code> at <code>235.14 tok/s</code> (<code>532.14</code> on <code>structured_edit</code>).</p>
 
 <h2 id="hybrid-and-deltanet-state-rollback">Hybrid and DeltaNet state rollback</h2>
 
@@ -169,7 +185,7 @@
   <li>All numbers cover single-stream decoding (<code>B=1</code>). Concurrent batching changes the cost of <code>q = k + 1</code> verification relative to single-token decode.</li>
   <li>The <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code> comparison covers <code>Qwen/Qwen2.5-1.5B-Instruct</code> BF16 on one RTX 5060 Ti across <code>50</code> real-trace prompts (<code>12</code> prompts for the roofline run).</li>
   <li>Exact greedy match against each engine's own <code>no_spec</code> output landed at <code>31/50</code> for Bitspec v1, Bitspec v2, and <code>vLLM 0.36.0</code>, and <code>29/50</code> for <code>SGLang 1.0.1</code>, due to BF16 tile-rounding near-ties between <code>seq_len=9</code> verify and <code>seq_len=1</code> decode matmuls.</li>
-  <li>The <code>2K</code> fuzzy SimHash ring uses a linear scan over <code>POPCNT</code> distances, so miss latency scales linearly if <code>fuzzy_cap</code> grows (<code>2.84 us/q</code> at <code>2K</code> up to <code>41.01 us/q</code> at <code>32K</code>).</li>
+  <li>The <code>2K</code> fuzzy SimHash ring uses a linear scan over <code>POPCNT</code> distances, so miss latency scales linearly with ring size (<code>2.84 us/q</code> at <code>2K</code> up to <code>41.01 us/q</code> at <code>32K</code>).</li>
 </ul>
 
       </article>
