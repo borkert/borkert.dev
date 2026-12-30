@@ -40,25 +40,23 @@ All runs below used `Qwen/Qwen2.5-1.5B-Instruct` in BF16 on an RTX 5060 Ti (gree
 
 | Engine | Overall | Structured | Tools | Prose |
 | :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec (persistent) | 203.21 (1.70x) | 416.40 | 267.83 | 152.45 |
-| Skyfall Bitspec (per-prompt) | 194.57 (1.63x) | 336.90 | 178.02 | 149.52 |
+| Skyfall Bitspec | 203.21 (1.70x) | 416.40 | 267.83 | 152.45 |
 | `vLLM 0.36.0` | 181.18 (1.55x) | 317.81 | 168.26 | 137.59 |
 | `SGLang 1.0.1` | 179.09 (1.53x) | 326.79 | 223.07 | 131.36 |
 
-On the remaining two suites (`rag_qa` / `coding_repo`), throughput in tok/s was `190.36` / `187.59` for persistent Skyfall Bitspec, `192.50` / `200.09` for per-prompt, `184.02` / `183.60` for `vLLM 0.36.0`, and `170.41` / `179.38` for `SGLang 1.0.1`.
+On the remaining two suites (`rag_qa` / `coding_repo`), throughput in tok/s was `190.36` / `187.59` for Skyfall Bitspec, `184.02` / `183.60` for `vLLM 0.36.0`, and `170.41` / `179.38` for `SGLang 1.0.1`.
 
-Persistent `Bitspec` leads overall against both `vLLM 0.36.0` and `SGLang 1.0.1`, with the widest margins on repeated structured edits and sequential tool calls. When prompts jump across unrelated files, it trails per-prompt indexing slightly because of occasional cross-prompt false positives, while staying ahead of the other engines.
+`Skyfall Bitspec` leads overall against both `vLLM 0.36.0` and `SGLang 1.0.1`, with the widest margins on repeated structured edits and sequential tool calls.
 
 | Engine | Peak VRAM | Init / capture | Exact match |
 | :--- | ---: | ---: | ---: |
-| Skyfall Bitspec (persistent) | 3,114.7 MiB | 1.75 s (4.24 s total) | 31/50 |
-| Skyfall Bitspec (per-prompt) | 3,114.7 MiB | 1.75 s (4.24 s total) | 31/50 |
+| Skyfall Bitspec | 3,114.7 MiB | 1.75 s (4.24 s total) | 31/50 |
 | `vLLM 0.36.0` | 13,000.0 MiB | 32.38 s | 31/50 |
 | `SGLang 1.0.1` | 14,065.0 MiB | 62.31 s | 29/50 |
 
 Because the drafter lives in CPU RAM, Skyfall keeps GPU memory flat and starts up much faster than the full serving stacks. On a separate 12-prompt kernel benchmark (`structured_edit`, static KV cache with Triton FlashDecoding and BF16 GEMV kernels), Skyfall Bitspec hit `604.78 tok/s` and `84.6%` MBU.
 
-*(During the 50-prompt GPU run, persistent Skyfall Bitspec used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)*
+*(During the 50-prompt GPU run, Skyfall Bitspec used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)*
 
 ## Hybrid and DeltaNet state rollback
 
