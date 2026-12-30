@@ -46,7 +46,7 @@
           <div class="post-meta">By Chris Borkert · December 30, 2026</div>
         </header>
 
-        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses 24.9 MiB of RAM per session, needs no draft model, and adds zero VRAM.</p>
+        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses 24.9 MiB of RAM per session and needs no draft model. On 50 real-trace prompts (Qwen2.5-1.5B-Instruct BF16, RTX 5060 Ti), it runs at <strong>203.21 tok/s in 3.1 GiB VRAM</strong>, outpacing speculative decoding in vLLM 0.36.0 (<strong>181.18 tok/s</strong>, 13.0 GiB) and SGLang 1.0.1 (<strong>179.09 tok/s</strong>, 14.1 GiB).</p>
 
 <p>On each step, it looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware <code>POPCNT</code> in a few microseconds.</p>
 
