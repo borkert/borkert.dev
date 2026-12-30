@@ -72,3 +72,5 @@ For those models, Skyfall snapshots the recurrent and `conv1d` state before each
 - The `vLLM` and `SGLang` comparison covers `Qwen/Qwen2.5-1.5B-Instruct` BF16 on one RTX 5060 Ti across 50 prompts.
 - Exact greedy match against each engine's own `no_spec` output landed around `31/50` (`29/50` for `SGLang`) due to BF16 tile-rounding near-ties between verify and single-token matmuls.
 - The `2K` SimHash ring uses a linear scan, so miss latency grows linearly with ring size (`2.84 us/q` at `2K` up to `41.01 us/q` at `32K`).
+
+Skyfall code is available upon request.
