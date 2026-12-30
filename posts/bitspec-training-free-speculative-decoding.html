@@ -52,7 +52,7 @@
 
 <h2 id="architecture">Architecture</h2>
 
-<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec cascade architecture"></p>
+<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec cascade architecture" style="max-width: 100%; height: auto; display: block;"></p>
 
 <p>Every query walks four tiers from highest precision to lowest and stops at the first hit:</p>
 
@@ -78,7 +78,7 @@
 
 <h2 id="benchmarks">Benchmarks</h2>
 
-<p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart"></p>
+<p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart" style="max-width: 100%; height: auto; display: block;"></p>
 
 <p>All runs below used <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 on an RTX 5060 Ti (greedy <code>T=0</code>, <code>B=1</code>, <code>k=8</code>, 2,048-token context) across 50 real-trace prompts covering repo code, docs, structured templates, and tool-call traces.</p>
 
