@@ -96,11 +96,50 @@
   <li>Exact 2-gram (<code>O(1)</code> open-addressed hash lookup)</li>
 </ol>
 
-<p>Each SimHash signature packs 512 bits over an 8-token suffix, weighting recent tokens more heavily so nearby edits stay within the distance cutoff.</p>
+<p>Each SimHash bitmap packs 512 sign bits (one 64-byte CPU cache line) over the most recent 8-token suffix using recency-weighted projections, so nearby edits like renamed keys or changed integers keep most bits intact. Matching scans the ring with 8 hardware <code>POPCNT</code> XOR instructions per slot and drafts from the first hit within <code>d &lt;= 120</code> bits of Hamming distance.</p>
 
 <p>SimHash runs before exact 2-gram for a simple reason. Short 2-token syntax pairs like quotes, colons, and braces collide constantly in JSON and YAML. Checking them first steals matches from SimHash and cuts accepted draft lengths on structured edits. On open-ended prose where fuzzy drafts rarely verify, a short cooldown skips SimHash for 6 steps after 2 consecutive misses.</p>
 
-<p>The session index splits into 512K exact hash slots and 2K fuzzy SimHash slots (<code>24.90 MiB/session</code>).</p>
+<p>The SimHash bitmaps themselves take only <code>0.14 MiB</code> per session. Almost all of the <code>24.90 MiB</code> budget goes to the three exact n-gram hash tables:</p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Structure</th>
+        <th scope="col">Layout</th>
+        <th scope="col" class="vbg-numeric">Capacity</th>
+        <th scope="col" class="vbg-numeric">Size</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Exact 4/3/2-gram tables (×3)</th>
+        <td><code>pos</code> + <code>key</code> (16 B/slot)</td>
+        <td class="vbg-numeric">524,288 each</td>
+        <td class="vbg-numeric">24.00 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row">Token ring buffer</th>
+        <td><code>int32_t</code> IDs</td>
+        <td class="vbg-numeric">200,000</td>
+        <td class="vbg-numeric">0.76 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row">SimHash bitmap ring</th>
+        <td>64 B bitmap + 8 B <code>pos</code></td>
+        <td class="vbg-numeric">2,048</td>
+        <td class="vbg-numeric">0.14 MiB</td>
+      </tr>
+      <tr>
+        <th scope="row"><strong>Total per session</strong></th>
+        <td></td>
+        <td class="vbg-numeric"></td>
+        <td class="vbg-numeric"><strong>24.90 MiB</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
 
 <ul>
   <li>Exact tables need room on long contexts so hash collisions do not crowd out 4-gram matches.</li>

@@ -27,11 +27,18 @@ Every query walks four tiers from highest precision to lowest and stops at the f
 3. 64-byte SimHash (linear scan over `2K` slots, Hamming distance `d <= 120` of 512 bits)
 4. Exact 2-gram (`O(1)` open-addressed hash lookup)
 
-Each SimHash signature packs 512 bits over an 8-token suffix, weighting recent tokens more heavily so nearby edits stay within the distance cutoff.
+Each SimHash bitmap packs 512 sign bits (one 64-byte CPU cache line) over the most recent 8-token suffix using recency-weighted projections, so nearby edits like renamed keys or changed integers keep most bits intact. Matching scans the ring with 8 hardware `POPCNT` XOR instructions per slot and drafts from the first hit within `d <= 120` bits of Hamming distance.
 
 SimHash runs before exact 2-gram for a simple reason. Short 2-token syntax pairs like quotes, colons, and braces collide constantly in JSON and YAML. Checking them first steals matches from SimHash and cuts accepted draft lengths on structured edits. On open-ended prose where fuzzy drafts rarely verify, a short cooldown skips SimHash for 6 steps after 2 consecutive misses.
 
-The session index splits into 512K exact hash slots and 2K fuzzy SimHash slots (`24.90 MiB/session`).
+The SimHash bitmaps themselves take only `0.14 MiB` per session. Almost all of the `24.90 MiB` budget goes to the three exact n-gram hash tables:
+
+| Structure | Layout | Capacity | Size |
+| :--- | :--- | ---: | ---: |
+| Exact 4/3/2-gram tables (×3) | `pos` + `key` (16 B/slot) | `524,288` each | 24.00 MiB |
+| Token ring buffer | `int32_t` IDs | `200,000` | 0.76 MiB |
+| SimHash bitmap ring | 64 B bitmap + 8 B `pos` | `2,048` | 0.14 MiB |
+| **Total per session** | | | **24.90 MiB** |
 
 - Exact tables need room on long contexts so hash collisions do not crowd out 4-gram matches.
 - The fuzzy ring works best small. Older near-matches rarely verify and only make the linear scan slower.
