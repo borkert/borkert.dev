@@ -95,6 +95,19 @@ Skyfall Bitspec total startup was `4.24s` (`1.75s` init).
 
 ---
 
+### Apple Silicon Metal (30B–31B, 4-bit)
+
+On an Apple M5 Ultra (`96 GiB` unified memory), we also ran Skyfall Bitspec on two larger 4-bit MLX checkpoints across a balanced 15-prompt slice (`3` prompts per suite, `T=0`, `max_new=128`, `k=8`). These are self-comparisons against `no_spec` and exact 4-gram decoding (no `vLLM`/`SGLang` head-to-head on Metal).
+
+![Apple Silicon Metal 30B-31B Bitspec throughput](/assets/bitspec-metal-30b-chart.png)
+
+| Model (4-bit MLX) | `no_spec` | Exact 4-gram | Skyfall Bitspec | Match / Mem |
+| :--- | ---: | ---: | ---: | ---: |
+| `Gemma 4 31B` | 43.35 | 59.83 (1.38x) | **64.26** (1.48x) | 12/15 · 16.6 GiB |
+| `Muse-Glimmer 30B` | 57.98 | 81.84 (1.41x) | **92.69** (1.60x) | 13/15 · 15.5 GiB |
+
+---
+
 ### Memory and model weights
 
 All three engines load the exact same BF16 model weights. `vLLM` and `SGLang` default to pre-allocating roughly `90%` of GPU VRAM for multi-user KV cache pools, which reflects serving-pool configuration rather than drafter overhead and does not affect `B=1` throughput.

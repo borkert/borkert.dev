@@ -279,6 +279,44 @@
 
 <hr>
 
+<h3 id="apple-silicon-metal-30b-31b-4-bit">Apple Silicon Metal (30B–31B, 4-bit)</h3>
+
+<p>On an Apple M5 Ultra (<code>96 GiB</code> unified memory), we also ran Skyfall Bitspec on two larger 4-bit MLX checkpoints across a balanced 15-prompt slice (<code>3</code> prompts per suite, <code>T=0</code>, <code>max_new=128</code>, <code>k=8</code>). These are self-comparisons against <code>no_spec</code> and exact 4-gram decoding (no <code>vLLM</code>/<code>SGLang</code> head-to-head on Metal).</p>
+
+<p><img src="/assets/bitspec-metal-30b-chart.png" alt="Apple Silicon Metal 30B-31B Bitspec throughput"></p>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Model (4-bit MLX)</th>
+        <th scope="col" class="vbg-numeric"><code>no_spec</code></th>
+        <th scope="col" class="vbg-numeric">Exact 4-gram</th>
+        <th scope="col" class="vbg-numeric">Skyfall Bitspec</th>
+        <th scope="col" class="vbg-numeric">Match / Mem</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row"><code>Gemma 4 31B</code></th>
+        <td class="vbg-numeric">43.35</td>
+        <td class="vbg-numeric">59.83 (1.38x)</td>
+        <td class="vbg-numeric"><strong>64.26</strong> (1.48x)</td>
+        <td class="vbg-numeric">12/15 · 16.6 GiB</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>Muse-Glimmer 30B</code></th>
+        <td class="vbg-numeric">57.98</td>
+        <td class="vbg-numeric">81.84 (1.41x)</td>
+        <td class="vbg-numeric"><strong>92.69</strong> (1.60x)</td>
+        <td class="vbg-numeric">13/15 · 15.5 GiB</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<hr>
+
 <h3 id="memory-and-model-weights">Memory and model weights</h3>
 
 <p>All three engines load the exact same BF16 model weights. <code>vLLM</code> and <code>SGLang</code> default to pre-allocating roughly <code>90%</code> of GPU VRAM for multi-user KV cache pools, which reflects serving-pool configuration rather than drafter overhead and does not affect <code>B=1</code> throughput.</p>
