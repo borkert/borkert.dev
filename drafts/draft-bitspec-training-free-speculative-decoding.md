@@ -1,14 +1,14 @@
 ---
 title: "Bitspec: training-free speculative decoding in 25 MB"
-description: "Architecture and benchmarks for Bitspec on Minimodels' Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti."
+description: "Architecture and benchmarks for Bitspec on Minimodels' Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session with zero draft model. Evaluated on 50 real-trace prompts across RTX 5060 Ti and H200 (Qwen2.5 1.5B and 7B BF16) against vLLM 0.36.0 (ngram) and SGLang 1.0.1 (ngram)."
 author: Chris Borkert
 ---
 
 *By Chris Borkert · December 30, 2026*
 
-Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses 24.9 MiB of RAM per session and needs no draft model. On 50 real-trace prompts (Qwen2.5-1.5B-Instruct BF16, RTX 5060 Ti), it runs at **203.21 tok/s in 3.1 GiB VRAM**, outpacing speculative decoding in vLLM 0.36.0 (**181.18 tok/s**, 13.0 GiB) and SGLang 1.0.1 (**179.09 tok/s**, 14.1 GiB).
+Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses a 24.9 MiB CPU RAM index per session and needs zero draft model. Across the same 50 real-trace prompts (BF16, `B=1`, `T=0`, `max_new=192`, `k=8`), Skyfall Bitspec leads both `vLLM 0.36.0 (ngram)` and `SGLang 1.0.1 (ngram)` on datacenter and consumer GPUs: **765.8 tok/s** vs 627.4 / 598.2 on H200 (`Qwen2.5-1.5B-Instruct`), **333.5 tok/s** vs 302.1 / 289.8 on H200 (`Qwen2.5-7B-Instruct`), and **203.2 tok/s** vs 181.2 / 179.1 on RTX 5060 Ti (`Qwen2.5-1.5B-Instruct`).
 
-On each step, it looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to `k=8` draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware `POPCNT` in a few microseconds.
+On each step, Bitspec looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to `k=8` draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware `POPCNT` in a few microseconds.
 
 ## Architecture
 
@@ -30,33 +30,47 @@ The session index splits into 512K exact hash slots and 2K fuzzy SimHash slots (
 - Exact tables need room on long contexts so hash collisions do not crowd out 4-gram matches.
 - The fuzzy ring works best small. Older near-matches rarely verify and only make the linear scan slower.
 
-In persistent mode, `-1` sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.
+Between prompts, `-1` sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.
 
 ## Benchmarks
 
 ![Real-trace decode throughput chart](/assets/bitspec-real-trace-chart.png)
 
-All runs below used `Qwen/Qwen2.5-1.5B-Instruct` in BF16 on an RTX 5060 Ti (greedy `T=0`, `B=1`, `k=8`, 2,048-token context) across 50 real-trace prompts covering repo code, docs, structured templates, and tool-call traces.
+All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (`T=0`, `B=1`, `max_new=192`, `k=8`).
+
+### H200 141 GB (`Qwen2.5-1.5B-Instruct` BF16)
+
+| Engine | Overall | Structured | Tools | Prose |
+| :--- | ---: | ---: | ---: | ---: |
+| Skyfall Bitspec | 765.83 (1.76x) | 1,718.43 | 1,151.02 | 660.72 |
+| `vLLM 0.36.0 (ngram)` | 627.41 (1.36x) | 1,049.84 | 497.73 | 450.79 |
+| `SGLang 1.0.1 (ngram)` | 598.16 (1.21x) | 1,058.99 | 717.89 | 457.00 |
+
+On `coding_repo` / `rag_qa` (tok/s): Skyfall Bitspec `653.15` / `606.09`, `vLLM 0.36.0 (ngram)` `720.56` / `689.26`, and `SGLang 1.0.1 (ngram)` `577.97` / `563.26`. Non-speculative `no_spec` overall baselines were `434.02`, `462.71`, and `495.49` tok/s respectively; exact greedy match was `32/50` for Skyfall Bitspec, `50/50` for `vLLM`, and `32/50` for `SGLang`. `SGLang` prose (`457.00` tok/s) landed below its own `no_spec` prose baseline (`513.41` tok/s). Init times were `54.8s` for `vLLM` (FA3, prefix caching on) and `33.7s` for `SGLang` (Radix on).
+
+### H200 141 GB (`Qwen2.5-7B-Instruct` BF16)
+
+| Engine | Overall | Structured | Tools | Prose |
+| :--- | ---: | ---: | ---: | ---: |
+| Skyfall Bitspec | 333.46 (1.72x) | 665.07 | 457.20 | 234.50 |
+| `vLLM 0.36.0 (ngram)` | 302.05 (1.47x) | 513.42 | 293.21 | 222.49 |
+| `SGLang 1.0.1 (ngram)` | 289.78 (1.36x) | 550.76 | 366.89 | 206.44 |
+
+On `coding_repo` / `rag_qa` (tok/s): Skyfall Bitspec `317.89` / `329.54`, `vLLM 0.36.0 (ngram)` `296.46` / `354.29`, and `SGLang 1.0.1 (ngram)` `274.83` / `301.72`. Non-speculative `no_spec` overall baselines were `194.19`, `205.14`, and `213.24` tok/s; exact greedy match was `34/50` for Skyfall Bitspec vs `26/50` for both `vLLM` and `SGLang`. `SGLang` prose (`206.44` tok/s) again fell below its `no_spec` prose baseline (`216.65` tok/s). Init times were `7.08s` for Skyfall Bitspec, `50.6s` for `vLLM`, and `34.7s` for `SGLang`.
+
+### RTX 5060 Ti 16 GiB (`Qwen2.5-1.5B-Instruct` BF16)
 
 | Engine | Overall | Structured | Tools | Prose |
 | :--- | ---: | ---: | ---: | ---: |
 | Skyfall Bitspec | 203.21 (1.70x) | 416.40 | 267.83 | 152.45 |
-| `vLLM 0.36.0` | 181.18 (1.55x) | 317.81 | 168.26 | 137.59 |
-| `SGLang 1.0.1` | 179.09 (1.53x) | 326.79 | 223.07 | 131.36 |
+| `vLLM 0.36.0 (ngram)` | 181.18 (1.55x) | 317.81 | 168.26 | 137.59 |
+| `SGLang 1.0.1 (ngram)` | 179.09 (1.53x) | 326.79 | 223.07 | 131.36 |
 
-On the remaining two suites (`rag_qa` / `coding_repo`), throughput in tok/s was `190.36` / `187.59` for Skyfall Bitspec, `184.02` / `183.60` for `vLLM 0.36.0`, and `170.41` / `179.38` for `SGLang 1.0.1`.
+On `coding_repo` / `rag_qa` (tok/s): Skyfall Bitspec `187.59` / `190.36`, `vLLM 0.36.0 (ngram)` `183.60` / `184.02`, and `SGLang 1.0.1 (ngram)` `179.38` / `170.41`. Non-speculative `no_spec` overall baselines were `119.53`, `116.82`, and `117.34` tok/s; exact greedy match was `31/50`, `31/50`, and `29/50`. Init times were `1.75s` (`4.24s` total) for Skyfall Bitspec, `32.4s` for `vLLM`, and `62.3s` for `SGLang`.
 
-`Skyfall Bitspec` leads overall against both `vLLM 0.36.0` and `SGLang 1.0.1`, with the widest margins on repeated structured edits and sequential tool calls.
+### Memory and model weights
 
-| Engine | Peak VRAM | Init / capture | Exact match |
-| :--- | ---: | ---: | ---: |
-| Skyfall Bitspec | 3,114.7 MiB | 1.75 s (4.24 s total) | 31/50 |
-| `vLLM 0.36.0` | 13,000.0 MiB | 32.38 s | 31/50 |
-| `SGLang 1.0.1` | 14,065.0 MiB | 62.31 s | 29/50 |
-
-Because the drafter lives in CPU RAM, Skyfall keeps GPU memory flat and starts up much faster than the full serving stacks. On a separate 12-prompt kernel benchmark (`structured_edit`, static KV cache with Triton FlashDecoding and BF16 GEMV kernels), Skyfall Bitspec hit `604.78 tok/s` and `84.6%` MBU.
-
-*(During the 50-prompt GPU run, Skyfall Bitspec used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)*
+All three engines load the exact same BF16 model weights (`~3.1 GB` for `1.5B`, `~14.9 GB` for `7B`). Peak VRAM for Skyfall Bitspec tracks those weights directly (`3.1 GiB` on RTX 5060 Ti, `3.16 GiB` on H200 `1.5B`, `15.0 GiB` on H200 `7B`). `vLLM` and `SGLang` default to pre-allocating roughly `90%` of GPU VRAM for multi-user KV cache pools (`116–126 GiB` on H200), which reflects serving-pool configuration rather than drafter overhead and does not affect `B=1` throughput.
 
 ## Hybrid and DeltaNet state rollback
 
@@ -66,9 +80,10 @@ For those models, Skyfall snapshots the recurrent and `conv1d` state before each
 
 ## Scope and limitations
 
-- Single-stream decoding (`B=1`) only. Larger batch sizes change the cost of verification relative to single-token decode.
-- The `vLLM` and `SGLang` comparison covers `Qwen/Qwen2.5-1.5B-Instruct` BF16 on one RTX 5060 Ti across 50 prompts.
-- Exact greedy match against each engine's own `no_spec` output landed around `31/50` (`29/50` for `SGLang`) due to BF16 tile-rounding near-ties between verify and single-token matmuls.
+- Single-stream decoding (`B=1`) only. Multi-user batching (`B>1`) changes the cost of verification relative to single-token decode; paged KV and ragged verification are separate work.
+- Benchmarks cover `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-7B-Instruct` in BF16 across 50 prompts on one RTX 5060 Ti and one H200.
+- Exact greedy match against each engine's own `no_spec` output varies across runs (`31–34/50` for Skyfall Bitspec, `26–50/50` for `vLLM`, `26–32/50` for `SGLang`) due to BF16 tile-rounding near-ties between verify and single-token matmuls.
+- `vLLM` leads `coding_repo` and `rag_qa` on H200 `1.5B` and `rag_qa` on H200 `7B` with FlashAttention-3 and prefix caching enabled.
 - The `2K` SimHash ring uses a linear scan, so miss latency grows linearly with ring size (`2.84 us/q` at `2K` up to `41.01 us/q` at `32K`).
 
 Skyfall code is free for research and non-commercial use and is [available by request](https://huggingface.co/minimodels-ai/skyfall).

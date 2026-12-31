@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bitspec: training-free speculative decoding in 25 MB · Chris Borkert</title>
-  <meta name="description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
+  <meta name="description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session with zero draft model. Evaluated on 50 real-trace prompts across RTX 5060 Ti and H200 (Qwen2.5 1.5B and 7B BF16) against vLLM 0.36.0 (ngram) and SGLang 1.0.1 (ngram).">
   <meta name="author" content="Chris Borkert">
   <link rel="canonical" href="https://borkert.dev/posts/bitspec-training-free-speculative-decoding.html">
 
   <!-- Open Graph -->
   <meta property="og:title" content="Bitspec: training-free speculative decoding in 25 MB">
-  <meta property="og:description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session. 203.21 tok/s overall on 50 real-trace prompts (+12.2% vs vLLM 0.36.0, +13.5% vs SGLang 1.0.1) in 3.1 GiB VRAM on an RTX 5060 Ti.">
+  <meta property="og:description" content="Architecture and benchmarks for Bitspec on Minimodels&#39; Skyfall inference server: exact n-gram hash tables plus a 64-byte SimHash POPCNT cascade in 24.9 MiB of CPU RAM per session with zero draft model. Evaluated on 50 real-trace prompts across RTX 5060 Ti and H200 (Qwen2.5 1.5B and 7B BF16) against vLLM 0.36.0 (ngram) and SGLang 1.0.1 (ngram).">
   <meta property="og:url" content="https://borkert.dev/posts/bitspec-training-free-speculative-decoding.html">
   <meta property="og:type" content="article">
 
@@ -46,13 +46,13 @@
           <div class="post-meta">By Chris Borkert · December 30, 2026</div>
         </header>
 
-        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses 24.9 MiB of RAM per session and needs no draft model. On 50 real-trace prompts (Qwen2.5-1.5B-Instruct BF16, RTX 5060 Ti), it runs at <strong>203.21 tok/s in 3.1 GiB VRAM</strong>, outpacing speculative decoding in vLLM 0.36.0 (<strong>181.18 tok/s</strong>, 13.0 GiB) and SGLang 1.0.1 (<strong>179.09 tok/s</strong>, 14.1 GiB).</p>
+        <p>Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference server. It uses a 24.9 MiB CPU RAM index per session and needs zero draft model. Across the same 50 real-trace prompts (BF16, <code>B=1</code>, <code>T=0</code>, <code>max_new=192</code>, <code>k=8</code>), Skyfall Bitspec leads both <code>vLLM 0.36.0 (ngram)</code> and <code>SGLang 1.0.1 (ngram)</code> on datacenter and consumer GPUs: <strong>765.8 tok/s</strong> vs 627.4 / 598.2 on H200 (<code>Qwen2.5-1.5B-Instruct</code>), <strong>333.5 tok/s</strong> vs 302.1 / 289.8 on H200 (<code>Qwen2.5-7B-Instruct</code>), and <strong>203.2 tok/s</strong> vs 181.2 / 179.1 on RTX 5060 Ti (<code>Qwen2.5-1.5B-Instruct</code>).</p>
 
-<p>On each step, it looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware <code>POPCNT</code> in a few microseconds.</p>
+<p>On each step, Bitspec looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware <code>POPCNT</code> in a few microseconds.</p>
 
 <h2 id="architecture">Architecture</h2>
 
-<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec cascade architecture" style="max-width: 100%; height: auto; display: block;"></p>
+<p><img src="/assets/bitspec-cascade-arch.png" alt="Bitspec cascade architecture"></p>
 
 <p>Every query walks four tiers from highest precision to lowest and stops at the first hit:</p>
 
@@ -74,13 +74,97 @@
   <li>The fuzzy ring works best small. Older near-matches rarely verify and only make the linear scan slower.</li>
 </ul>
 
-<p>In persistent mode, <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
+<p>Between prompts, <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
 
 <h2 id="benchmarks">Benchmarks</h2>
 
-<p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart" style="max-width: 100%; height: auto; display: block;"></p>
+<p><img src="/assets/bitspec-real-trace-chart.png" alt="Real-trace decode throughput chart"></p>
 
-<p>All runs below used <code>Qwen/Qwen2.5-1.5B-Instruct</code> in BF16 on an RTX 5060 Ti (greedy <code>T=0</code>, <code>B=1</code>, <code>k=8</code>, 2,048-token context) across 50 real-trace prompts covering repo code, docs, structured templates, and tool-call traces.</p>
+<p>All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (<code>T=0</code>, <code>B=1</code>, <code>max_new=192</code>, <code>k=8</code>).</p>
+
+<h3 id="h200-141-gb-qwen25-15b-instruct-bf16">H200 141 GB (<code>Qwen2.5-1.5B-Instruct</code> BF16)</h3>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Engine</th>
+        <th scope="col" class="vbg-numeric">Overall</th>
+        <th scope="col" class="vbg-numeric">Structured</th>
+        <th scope="col" class="vbg-numeric">Tools</th>
+        <th scope="col" class="vbg-numeric">Prose</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Skyfall Bitspec</th>
+        <td class="vbg-numeric">765.83 (1.76x)</td>
+        <td class="vbg-numeric">1,718.43</td>
+        <td class="vbg-numeric">1,151.02</td>
+        <td class="vbg-numeric">660.72</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
+        <td class="vbg-numeric">627.41 (1.36x)</td>
+        <td class="vbg-numeric">1,049.84</td>
+        <td class="vbg-numeric">497.73</td>
+        <td class="vbg-numeric">450.79</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
+        <td class="vbg-numeric">598.16 (1.21x)</td>
+        <td class="vbg-numeric">1,058.99</td>
+        <td class="vbg-numeric">717.89</td>
+        <td class="vbg-numeric">457.00</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>On <code>coding_repo</code> / <code>rag_qa</code> (tok/s): Skyfall Bitspec <code>653.15</code> / <code>606.09</code>, <code>vLLM 0.36.0 (ngram)</code> <code>720.56</code> / <code>689.26</code>, and <code>SGLang 1.0.1 (ngram)</code> <code>577.97</code> / <code>563.26</code>. Non-speculative <code>no_spec</code> overall baselines were <code>434.02</code>, <code>462.71</code>, and <code>495.49</code> tok/s respectively; exact greedy match was <code>32/50</code> for Skyfall Bitspec, <code>50/50</code> for <code>vLLM</code>, and <code>32/50</code> for <code>SGLang</code>. <code>SGLang</code> prose (<code>457.00</code> tok/s) landed below its own <code>no_spec</code> prose baseline (<code>513.41</code> tok/s). Init times were <code>54.8s</code> for <code>vLLM</code> (FA3, prefix caching on) and <code>33.7s</code> for <code>SGLang</code> (Radix on).</p>
+
+<h3 id="h200-141-gb-qwen25-7b-instruct-bf16">H200 141 GB (<code>Qwen2.5-7B-Instruct</code> BF16)</h3>
+
+<div class="vbg-table-wrap">
+  <table class="vbg-table">
+    <thead>
+      <tr>
+        <th scope="col">Engine</th>
+        <th scope="col" class="vbg-numeric">Overall</th>
+        <th scope="col" class="vbg-numeric">Structured</th>
+        <th scope="col" class="vbg-numeric">Tools</th>
+        <th scope="col" class="vbg-numeric">Prose</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">Skyfall Bitspec</th>
+        <td class="vbg-numeric">333.46 (1.72x)</td>
+        <td class="vbg-numeric">665.07</td>
+        <td class="vbg-numeric">457.20</td>
+        <td class="vbg-numeric">234.50</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
+        <td class="vbg-numeric">302.05 (1.47x)</td>
+        <td class="vbg-numeric">513.42</td>
+        <td class="vbg-numeric">293.21</td>
+        <td class="vbg-numeric">222.49</td>
+      </tr>
+      <tr>
+        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
+        <td class="vbg-numeric">289.78 (1.36x)</td>
+        <td class="vbg-numeric">550.76</td>
+        <td class="vbg-numeric">366.89</td>
+        <td class="vbg-numeric">206.44</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>On <code>coding_repo</code> / <code>rag_qa</code> (tok/s): Skyfall Bitspec <code>317.89</code> / <code>329.54</code>, <code>vLLM 0.36.0 (ngram)</code> <code>296.46</code> / <code>354.29</code>, and <code>SGLang 1.0.1 (ngram)</code> <code>274.83</code> / <code>301.72</code>. Non-speculative <code>no_spec</code> overall baselines were <code>194.19</code>, <code>205.14</code>, and <code>213.24</code> tok/s; exact greedy match was <code>34/50</code> for Skyfall Bitspec vs <code>26/50</code> for both <code>vLLM</code> and <code>SGLang</code>. <code>SGLang</code> prose (<code>206.44</code> tok/s) again fell below its <code>no_spec</code> prose baseline (<code>216.65</code> tok/s). Init times were <code>7.08s</code> for Skyfall Bitspec, <code>50.6s</code> for <code>vLLM</code>, and <code>34.7s</code> for <code>SGLang</code>.</p>
+
+<h3 id="rtx-5060-ti-16-gib-qwen25-15b-instruct-bf16">RTX 5060 Ti 16 GiB (<code>Qwen2.5-1.5B-Instruct</code> BF16)</h3>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
@@ -102,14 +186,14 @@
         <td class="vbg-numeric">152.45</td>
       </tr>
       <tr>
-        <th scope="row"><code>vLLM 0.36.0</code></th>
+        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
         <td class="vbg-numeric">181.18 (1.55x)</td>
         <td class="vbg-numeric">317.81</td>
         <td class="vbg-numeric">168.26</td>
         <td class="vbg-numeric">137.59</td>
       </tr>
       <tr>
-        <th scope="row"><code>SGLang 1.0.1</code></th>
+        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
         <td class="vbg-numeric">179.09 (1.53x)</td>
         <td class="vbg-numeric">326.79</td>
         <td class="vbg-numeric">223.07</td>
@@ -119,46 +203,11 @@
   </table>
 </div>
 
-<p>On the remaining two suites (<code>rag_qa</code> / <code>coding_repo</code>), throughput in tok/s was <code>190.36</code> / <code>187.59</code> for Skyfall Bitspec, <code>184.02</code> / <code>183.60</code> for <code>vLLM 0.36.0</code>, and <code>170.41</code> / <code>179.38</code> for <code>SGLang 1.0.1</code>.</p>
+<p>On <code>coding_repo</code> / <code>rag_qa</code> (tok/s): Skyfall Bitspec <code>187.59</code> / <code>190.36</code>, <code>vLLM 0.36.0 (ngram)</code> <code>183.60</code> / <code>184.02</code>, and <code>SGLang 1.0.1 (ngram)</code> <code>179.38</code> / <code>170.41</code>. Non-speculative <code>no_spec</code> overall baselines were <code>119.53</code>, <code>116.82</code>, and <code>117.34</code> tok/s; exact greedy match was <code>31/50</code>, <code>31/50</code>, and <code>29/50</code>. Init times were <code>1.75s</code> (<code>4.24s</code> total) for Skyfall Bitspec, <code>32.4s</code> for <code>vLLM</code>, and <code>62.3s</code> for <code>SGLang</code>.</p>
 
-<p><code>Skyfall Bitspec</code> leads overall against both <code>vLLM 0.36.0</code> and <code>SGLang 1.0.1</code>, with the widest margins on repeated structured edits and sequential tool calls.</p>
+<h3 id="memory-and-model-weights">Memory and model weights</h3>
 
-<div class="vbg-table-wrap">
-  <table class="vbg-table">
-    <thead>
-      <tr>
-        <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Peak VRAM</th>
-        <th scope="col" class="vbg-numeric">Init / capture</th>
-        <th scope="col" class="vbg-numeric">Exact match</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric">3,114.7 MiB</td>
-        <td class="vbg-numeric">1.75 s (4.24 s total)</td>
-        <td class="vbg-numeric">31/50</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>vLLM 0.36.0</code></th>
-        <td class="vbg-numeric">13,000.0 MiB</td>
-        <td class="vbg-numeric">32.38 s</td>
-        <td class="vbg-numeric">31/50</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>SGLang 1.0.1</code></th>
-        <td class="vbg-numeric">14,065.0 MiB</td>
-        <td class="vbg-numeric">62.31 s</td>
-        <td class="vbg-numeric">29/50</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
-
-<p>Because the drafter lives in CPU RAM, Skyfall keeps GPU memory flat and starts up much faster than the full serving stacks. On a separate 12-prompt kernel benchmark (<code>structured_edit</code>, static KV cache with Triton FlashDecoding and BF16 GEMV kernels), Skyfall Bitspec hit <code>604.78 tok/s</code> and <code>84.6%</code> MBU.</p>
-
-<p><em>(During the 50-prompt GPU run, Skyfall Bitspec used 512K exact and 8K fuzzy slots, or 25.33 MiB of CPU RAM. The default is 512K exact and 2K fuzzy.)</em></p>
+<p>All three engines load the exact same BF16 model weights (<code>~3.1 GB</code> for <code>1.5B</code>, <code>~14.9 GB</code> for <code>7B</code>). Peak VRAM for Skyfall Bitspec tracks those weights directly (<code>3.1 GiB</code> on RTX 5060 Ti, <code>3.16 GiB</code> on H200 <code>1.5B</code>, <code>15.0 GiB</code> on H200 <code>7B</code>). <code>vLLM</code> and <code>SGLang</code> default to pre-allocating roughly <code>90%</code> of GPU VRAM for multi-user KV cache pools (<code>116–126 GiB</code> on H200), which reflects serving-pool configuration rather than drafter overhead and does not affect <code>B=1</code> throughput.</p>
 
 <h2 id="hybrid-and-deltanet-state-rollback">Hybrid and DeltaNet state rollback</h2>
 
@@ -169,11 +218,13 @@
 <h2 id="scope-and-limitations">Scope and limitations</h2>
 
 <ul>
-  <li>Single-stream decoding (<code>B=1</code>) only. Larger batch sizes change the cost of verification relative to single-token decode.</li>
-  <li>The <code>vLLM</code> and <code>SGLang</code> comparison covers <code>Qwen/Qwen2.5-1.5B-Instruct</code> BF16 on one RTX 5060 Ti across 50 prompts.</li>
-  <li>Exact greedy match against each engine's own <code>no_spec</code> output landed around <code>31/50</code> (<code>29/50</code> for <code>SGLang</code>) due to BF16 tile-rounding near-ties between verify and single-token matmuls.</li>
+  <li>Single-stream decoding (<code>B=1</code>) only. Multi-user batching (<code>B&gt;1</code>) changes the cost of verification relative to single-token decode; paged KV and ragged verification are separate work.</li>
+  <li>Benchmarks cover <code>Qwen/Qwen2.5-1.5B-Instruct</code> and <code>Qwen/Qwen2.5-7B-Instruct</code> in BF16 across 50 prompts on one RTX 5060 Ti and one H200.</li>
+  <li>Exact greedy match against each engine's own <code>no_spec</code> output varies across runs (<code>31–34/50</code> for Skyfall Bitspec, <code>26–50/50</code> for <code>vLLM</code>, <code>26–32/50</code> for <code>SGLang</code>) due to BF16 tile-rounding near-ties between verify and single-token matmuls.</li>
+  <li><code>vLLM</code> leads <code>coding_repo</code> and <code>rag_qa</code> on H200 <code>1.5B</code> and <code>rag_qa</code> on H200 <code>7B</code> with FlashAttention-3 and prefix caching enabled.</li>
   <li>The <code>2K</code> SimHash ring uses a linear scan, so miss latency grows linearly with ring size (<code>2.84 us/q</code> at <code>2K</code> up to <code>41.01 us/q</code> at <code>32K</code>).</li>
 </ul>
+
 <p>Skyfall code is free for research and non-commercial use and is <a href="https://huggingface.co/minimodels-ai/skyfall">available by request</a>.</p>
 
       </article>
