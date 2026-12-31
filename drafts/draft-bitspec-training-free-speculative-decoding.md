@@ -47,55 +47,41 @@ Between prompts, `-1` sentinel tokens mark prompt boundaries so n-grams never cr
 
 ## Benchmarks
 
-![Real-trace decode throughput chart](/assets/bitspec-real-trace-chart.png?v=2)
-
-All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (`T=0`, `B=1`, `max_new=192`, `k=8`).
+All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (`T=0`, `B=1`, `max_new=192`, `k=8`). Each chart breaks down all six metrics; the table below it records `no_spec`, exact greedy match, and startup time.
 
 ### H200 141 GB (`Qwen2.5-1.5B-Instruct` BF16)
 
-| Engine | Overall | Structured | Tools | Prose |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | 765.83 (1.76x) | 1,718.43 | 1,151.02 | 660.72 |
-| `vLLM 0.36.0 (ngram)` | 627.41 (1.36x) | 1,049.84 | 497.73 | 450.79 |
-| `SGLang 1.0.1 (ngram)` | 598.16 (1.21x) | 1,058.99 | 717.89 | 457.00 |
+![H200 1.5B real-trace decode throughput](/assets/bitspec-h200-15b-chart.png)
 
-| Engine | Coding | RAG | `no_spec` | Match / Init |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | 653.15 | 606.09 | 434.02 | 32/50 · 7.8s |
-| `vLLM 0.36.0 (ngram)` | **720.56** | **689.26** | 462.71 | 50/50 · 54.8s |
-| `SGLang 1.0.1 (ngram)` | 577.97 | 563.26 | 495.49 | 32/50 · 33.7s |
+| Engine | Overall | `no_spec` | Match / Init |
+| :--- | ---: | ---: | ---: |
+| Skyfall Bitspec | **765.83** (1.76x) | 434.02 | 32/50 · 7.8s |
+| `vLLM 0.36.0 (ngram)` | 627.41 (1.36x) | 462.71 | 50/50 · 54.8s |
+| `SGLang 1.0.1 (ngram)` | 598.16 (1.21x) | 495.49 | 32/50 · 33.7s |
 
 `SGLang` prose (`457.00` tok/s) landed below its own `no_spec` prose baseline (`513.41` tok/s). `vLLM` ran with FA3 and prefix caching on; `SGLang` ran with RadixAttention on.
 
 ### H200 141 GB (`Qwen2.5-7B-Instruct` BF16)
 
-| Engine | Overall | Structured | Tools | Prose |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | 333.46 (1.72x) | 665.07 | 457.20 | 234.50 |
-| `vLLM 0.36.0 (ngram)` | 302.05 (1.47x) | 513.42 | 293.21 | 222.49 |
-| `SGLang 1.0.1 (ngram)` | 289.78 (1.36x) | 550.76 | 366.89 | 206.44 |
+![H200 7B real-trace decode throughput](/assets/bitspec-h200-7b-chart.png)
 
-| Engine | Coding | RAG | `no_spec` | Match / Init |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | **317.89** | 329.54 | 194.19 | **34/50** · 7.1s |
-| `vLLM 0.36.0 (ngram)` | 296.46 | **354.29** | 205.14 | 26/50 · 50.6s |
-| `SGLang 1.0.1 (ngram)` | 274.83 | 301.72 | 213.24 | 26/50 · 34.7s |
+| Engine | Overall | `no_spec` | Match / Init |
+| :--- | ---: | ---: | ---: |
+| Skyfall Bitspec | **333.46** (1.72x) | 194.19 | **34/50** · 7.1s |
+| `vLLM 0.36.0 (ngram)` | 302.05 (1.47x) | 205.14 | 26/50 · 50.6s |
+| `SGLang 1.0.1 (ngram)` | 289.78 (1.36x) | 213.24 | 26/50 · 34.7s |
 
 `SGLang` prose (`206.44` tok/s) again fell below its `no_spec` prose baseline (`216.65` tok/s).
 
 ### RTX 5060 Ti 16 GiB (`Qwen2.5-1.5B-Instruct` BF16)
 
-| Engine | Overall | Structured | Tools | Prose |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | 203.21 (1.70x) | 416.40 | 267.83 | 152.45 |
-| `vLLM 0.36.0 (ngram)` | 181.18 (1.55x) | 317.81 | 168.26 | 137.59 |
-| `SGLang 1.0.1 (ngram)` | 179.09 (1.53x) | 326.79 | 223.07 | 131.36 |
+![RTX 5060 Ti 1.5B real-trace decode throughput](/assets/bitspec-rtx5060ti-15b-chart.png)
 
-| Engine | Coding | RAG | `no_spec` | Match / Init |
-| :--- | ---: | ---: | ---: | ---: |
-| Skyfall Bitspec | **187.59** | **190.36** | 119.53 | 31/50 · 1.8s |
-| `vLLM 0.36.0 (ngram)` | 183.60 | 184.02 | 116.82 | 31/50 · 32.4s |
-| `SGLang 1.0.1 (ngram)` | 179.38 | 170.41 | 117.34 | 29/50 · 62.3s |
+| Engine | Overall | `no_spec` | Match / Init |
+| :--- | ---: | ---: | ---: |
+| Skyfall Bitspec | **203.21** (1.70x) | 119.53 | 31/50 · 1.8s |
+| `vLLM 0.36.0 (ngram)` | 181.18 (1.55x) | 116.82 | 31/50 · 32.4s |
+| `SGLang 1.0.1 (ngram)` | 179.09 (1.53x) | 117.34 | 29/50 · 62.3s |
 
 Skyfall Bitspec total startup was `4.24s` (`1.75s` init).
 

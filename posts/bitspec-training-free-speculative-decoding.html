@@ -150,11 +150,11 @@
 
 <h2 id="benchmarks">Benchmarks</h2>
 
-<p><img src="/assets/bitspec-real-trace-chart.png?v=2" alt="Real-trace decode throughput chart"></p>
-
-<p>All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (<code>T=0</code>, <code>B=1</code>, <code>max_new=192</code>, <code>k=8</code>).</p>
+<p>All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (<code>T=0</code>, <code>B=1</code>, <code>max_new=192</code>, <code>k=8</code>). Each chart breaks down all six metrics; the table below it records <code>no_spec</code>, exact greedy match, and startup time.</p>
 
 <h3 id="h200-141-gb-qwen25-15b-instruct-bf16">H200 141 GB (<code>Qwen2.5-1.5B-Instruct</code> BF16)</h3>
+
+<p><img src="/assets/bitspec-h200-15b-chart.png" alt="H200 1.5B real-trace decode throughput"></p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
@@ -162,44 +162,6 @@
       <tr>
         <th scope="col">Engine</th>
         <th scope="col" class="vbg-numeric">Overall</th>
-        <th scope="col" class="vbg-numeric">Structured</th>
-        <th scope="col" class="vbg-numeric">Tools</th>
-        <th scope="col" class="vbg-numeric">Prose</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric">765.83 (1.76x)</td>
-        <td class="vbg-numeric">1,718.43</td>
-        <td class="vbg-numeric">1,151.02</td>
-        <td class="vbg-numeric">660.72</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric">627.41 (1.36x)</td>
-        <td class="vbg-numeric">1,049.84</td>
-        <td class="vbg-numeric">497.73</td>
-        <td class="vbg-numeric">450.79</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">598.16 (1.21x)</td>
-        <td class="vbg-numeric">1,058.99</td>
-        <td class="vbg-numeric">717.89</td>
-        <td class="vbg-numeric">457.00</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
-
-<div class="vbg-table-wrap">
-  <table class="vbg-table">
-    <thead>
-      <tr>
-        <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Coding</th>
-        <th scope="col" class="vbg-numeric">RAG</th>
         <th scope="col" class="vbg-numeric"><code>no_spec</code></th>
         <th scope="col" class="vbg-numeric">Match / Init</th>
       </tr>
@@ -207,22 +169,19 @@
     <tbody>
       <tr>
         <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric">653.15</td>
-        <td class="vbg-numeric">606.09</td>
+        <td class="vbg-numeric"><strong>765.83</strong> (1.76x)</td>
         <td class="vbg-numeric">434.02</td>
         <td class="vbg-numeric">32/50 · 7.8s</td>
       </tr>
       <tr>
         <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric"><strong>720.56</strong></td>
-        <td class="vbg-numeric"><strong>689.26</strong></td>
+        <td class="vbg-numeric">627.41 (1.36x)</td>
         <td class="vbg-numeric">462.71</td>
         <td class="vbg-numeric">50/50 · 54.8s</td>
       </tr>
       <tr>
         <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">577.97</td>
-        <td class="vbg-numeric">563.26</td>
+        <td class="vbg-numeric">598.16 (1.21x)</td>
         <td class="vbg-numeric">495.49</td>
         <td class="vbg-numeric">32/50 · 33.7s</td>
       </tr>
@@ -234,50 +193,14 @@
 
 <h3 id="h200-141-gb-qwen25-7b-instruct-bf16">H200 141 GB (<code>Qwen2.5-7B-Instruct</code> BF16)</h3>
 
-<div class="vbg-table-wrap">
-  <table class="vbg-table">
-    <thead>
-      <tr>
-        <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Overall</th>
-        <th scope="col" class="vbg-numeric">Structured</th>
-        <th scope="col" class="vbg-numeric">Tools</th>
-        <th scope="col" class="vbg-numeric">Prose</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric">333.46 (1.72x)</td>
-        <td class="vbg-numeric">665.07</td>
-        <td class="vbg-numeric">457.20</td>
-        <td class="vbg-numeric">234.50</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric">302.05 (1.47x)</td>
-        <td class="vbg-numeric">513.42</td>
-        <td class="vbg-numeric">293.21</td>
-        <td class="vbg-numeric">222.49</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">289.78 (1.36x)</td>
-        <td class="vbg-numeric">550.76</td>
-        <td class="vbg-numeric">366.89</td>
-        <td class="vbg-numeric">206.44</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+<p><img src="/assets/bitspec-h200-7b-chart.png" alt="H200 7B real-trace decode throughput"></p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
     <thead>
       <tr>
         <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Coding</th>
-        <th scope="col" class="vbg-numeric">RAG</th>
+        <th scope="col" class="vbg-numeric">Overall</th>
         <th scope="col" class="vbg-numeric"><code>no_spec</code></th>
         <th scope="col" class="vbg-numeric">Match / Init</th>
       </tr>
@@ -285,22 +208,19 @@
     <tbody>
       <tr>
         <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric"><strong>317.89</strong></td>
-        <td class="vbg-numeric">329.54</td>
+        <td class="vbg-numeric"><strong>333.46</strong> (1.72x)</td>
         <td class="vbg-numeric">194.19</td>
         <td class="vbg-numeric"><strong>34/50</strong> · 7.1s</td>
       </tr>
       <tr>
         <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric">296.46</td>
-        <td class="vbg-numeric"><strong>354.29</strong></td>
+        <td class="vbg-numeric">302.05 (1.47x)</td>
         <td class="vbg-numeric">205.14</td>
         <td class="vbg-numeric">26/50 · 50.6s</td>
       </tr>
       <tr>
         <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">274.83</td>
-        <td class="vbg-numeric">301.72</td>
+        <td class="vbg-numeric">289.78 (1.36x)</td>
         <td class="vbg-numeric">213.24</td>
         <td class="vbg-numeric">26/50 · 34.7s</td>
       </tr>
@@ -312,50 +232,14 @@
 
 <h3 id="rtx-5060-ti-16-gib-qwen25-15b-instruct-bf16">RTX 5060 Ti 16 GiB (<code>Qwen2.5-1.5B-Instruct</code> BF16)</h3>
 
-<div class="vbg-table-wrap">
-  <table class="vbg-table">
-    <thead>
-      <tr>
-        <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Overall</th>
-        <th scope="col" class="vbg-numeric">Structured</th>
-        <th scope="col" class="vbg-numeric">Tools</th>
-        <th scope="col" class="vbg-numeric">Prose</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric">203.21 (1.70x)</td>
-        <td class="vbg-numeric">416.40</td>
-        <td class="vbg-numeric">267.83</td>
-        <td class="vbg-numeric">152.45</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric">181.18 (1.55x)</td>
-        <td class="vbg-numeric">317.81</td>
-        <td class="vbg-numeric">168.26</td>
-        <td class="vbg-numeric">137.59</td>
-      </tr>
-      <tr>
-        <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">179.09 (1.53x)</td>
-        <td class="vbg-numeric">326.79</td>
-        <td class="vbg-numeric">223.07</td>
-        <td class="vbg-numeric">131.36</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+<p><img src="/assets/bitspec-rtx5060ti-15b-chart.png" alt="RTX 5060 Ti 1.5B real-trace decode throughput"></p>
 
 <div class="vbg-table-wrap">
   <table class="vbg-table">
     <thead>
       <tr>
         <th scope="col">Engine</th>
-        <th scope="col" class="vbg-numeric">Coding</th>
-        <th scope="col" class="vbg-numeric">RAG</th>
+        <th scope="col" class="vbg-numeric">Overall</th>
         <th scope="col" class="vbg-numeric"><code>no_spec</code></th>
         <th scope="col" class="vbg-numeric">Match / Init</th>
       </tr>
@@ -363,22 +247,19 @@
     <tbody>
       <tr>
         <th scope="row">Skyfall Bitspec</th>
-        <td class="vbg-numeric"><strong>187.59</strong></td>
-        <td class="vbg-numeric"><strong>190.36</strong></td>
+        <td class="vbg-numeric"><strong>203.21</strong> (1.70x)</td>
         <td class="vbg-numeric">119.53</td>
         <td class="vbg-numeric">31/50 · 1.8s</td>
       </tr>
       <tr>
         <th scope="row"><code>vLLM 0.36.0 (ngram)</code></th>
-        <td class="vbg-numeric">183.60</td>
-        <td class="vbg-numeric">184.02</td>
+        <td class="vbg-numeric">181.18 (1.55x)</td>
         <td class="vbg-numeric">116.82</td>
         <td class="vbg-numeric">31/50 · 32.4s</td>
       </tr>
       <tr>
         <th scope="row"><code>SGLang 1.0.1 (ngram)</code></th>
-        <td class="vbg-numeric">179.38</td>
-        <td class="vbg-numeric">170.41</td>
+        <td class="vbg-numeric">179.09 (1.53x)</td>
         <td class="vbg-numeric">117.34</td>
         <td class="vbg-numeric">29/50 · 62.3s</td>
       </tr>
