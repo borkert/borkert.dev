@@ -109,4 +109,4 @@ For those models, Skyfall snapshots the recurrent and `conv1d` state before each
 - `vLLM` leads `coding_repo` and `rag_qa` on H200 `1.5B` and `rag_qa` on H200 `7B` with FlashAttention-3 and prefix caching enabled.
 - The `2K` SimHash ring uses a linear scan, so miss latency grows linearly with ring size (`2.84 us/q` at `2K` up to `41.01 us/q` at `32K`).
 
-Minimodels Skyfall Inference Server is free for research and non-commercial use and is [available by request](https://huggingface.co/minimodels-ai/skyfall).
+[Minimodels](https://x.com/minimodels_ai) Skyfall Inference Server is free for research and non-commercial use and is [available by request](https://huggingface.co/minimodels-ai/skyfall).
