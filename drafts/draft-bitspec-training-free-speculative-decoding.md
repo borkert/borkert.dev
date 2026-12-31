@@ -18,7 +18,7 @@ On each step, Bitspec looks up candidate continuations from exact n-gram hash ta
 
 ## Architecture
 
-![Bitspec cascade architecture](/assets/bitspec-cascade-arch.png)
+![Bitspec cascade architecture](/assets/bitspec-cascade-arch.png?v=2)
 
 Every query walks four tiers from highest precision to lowest and stops at the first hit:
 
@@ -47,7 +47,7 @@ Between prompts, `-1` sentinel tokens mark prompt boundaries so n-grams never cr
 
 ## Benchmarks
 
-![Real-trace decode throughput chart](/assets/bitspec-real-trace-chart.png)
+![Real-trace decode throughput chart](/assets/bitspec-real-trace-chart.png?v=2)
 
 All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (`T=0`, `B=1`, `max_new=192`, `k=8`).
 
