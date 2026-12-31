@@ -16,6 +16,8 @@ Bitspec is a training-free CPU drafter built into Minimodels' Skyfall inference 
 
 On each step, Bitspec looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to `k=8` draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware `POPCNT` in a few microseconds.
 
+---
+
 ## Architecture
 
 ![Bitspec cascade architecture](/assets/bitspec-cascade-arch.png?v=2)
@@ -45,6 +47,8 @@ The SimHash bitmaps themselves take only `0.14 MiB` per session. Almost all of t
 
 Between prompts, `-1` sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.
 
+---
+
 ## Benchmarks
 
 All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (`T=0`, `B=1`, `max_new=192`, `k=8`). Each chart breaks down all six metrics; the table below it records `no_spec`, exact greedy match, and startup time.
@@ -61,6 +65,8 @@ All three configurations run the exact same 50 real-trace prompts (repo code, do
 
 `SGLang` prose (`457.00` tok/s) landed below its own `no_spec` prose baseline (`513.41` tok/s). `vLLM` ran with FA3 and prefix caching on; `SGLang` ran with RadixAttention on.
 
+---
+
 ### H200 141 GB (`Qwen2.5-7B-Instruct` BF16)
 
 ![H200 7B real-trace decode throughput](/assets/bitspec-h200-7b-chart.png)
@@ -72,6 +78,8 @@ All three configurations run the exact same 50 real-trace prompts (repo code, do
 | `SGLang 1.0.1 (ngram)` | 289.78 (1.36x) | 213.24 | 26/50 · 34.7s |
 
 `SGLang` prose (`206.44` tok/s) again fell below its `no_spec` prose baseline (`216.65` tok/s).
+
+---
 
 ### RTX 5060 Ti 16 GiB (`Qwen2.5-1.5B-Instruct` BF16)
 
@@ -85,6 +93,8 @@ All three configurations run the exact same 50 real-trace prompts (repo code, do
 
 Skyfall Bitspec total startup was `4.24s` (`1.75s` init).
 
+---
+
 ### Memory and model weights
 
 All three engines load the exact same BF16 model weights. `vLLM` and `SGLang` default to pre-allocating roughly `90%` of GPU VRAM for multi-user KV cache pools, which reflects serving-pool configuration rather than drafter overhead and does not affect `B=1` throughput.
@@ -95,11 +105,15 @@ All three engines load the exact same BF16 model weights. `vLLM` and `SGLang` de
 | H200 · `7B` | ~14.9 GB | 14.96 GiB | 126.2 / 116.7 GiB |
 | RTX 5060 Ti · `1.5B` | ~3.1 GB | 3.10 GiB | 13.0 / 14.1 GiB |
 
+---
+
 ## Hybrid and DeltaNet state rollback
 
 Pure attention models roll back rejected drafts by truncating the KV cache to the accepted prefix. Hybrid models with Gated DeltaNet layers and `conv1d` buffers (such as `Qwen3.5`) also carry recurrent state that mutates during verification and does not revert on truncation.
 
 For those models, Skyfall snapshots the recurrent and `conv1d` state before each verify pass. On a partial accept, it restores the snapshot and replays the accepted prefix so rejected tokens leave no trace. That path verified at `12/12` exact parity against `no_spec` decoding. Pure attention models like `Glimmer` only need KV length truncation.
+
+---
 
 ## Scope and limitations
 

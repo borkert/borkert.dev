@@ -83,6 +83,8 @@
 
 <p>On each step, Bitspec looks up candidate continuations from exact n-gram hash tables and a small ring of 64-byte SimHash signatures, then sends up to <code>k=8</code> draft tokens to the target model for a single GPU verification pass. When a renamed key, changed integer, or refactored identifier breaks an exact match, SimHash recovers the near-match using hardware <code>POPCNT</code> in a few microseconds.</p>
 
+<hr>
+
 <h2 id="architecture">Architecture</h2>
 
 <p><img src="/assets/bitspec-cascade-arch.png?v=2" alt="Bitspec cascade architecture"></p>
@@ -148,6 +150,8 @@
 
 <p>Between prompts, <code>-1</code> sentinel tokens mark prompt boundaries so n-grams never cross unrelated prompts. The index clears between sessions to keep state isolated.</p>
 
+<hr>
+
 <h2 id="benchmarks">Benchmarks</h2>
 
 <p>All three configurations run the exact same 50 real-trace prompts (repo code, docs, structured templates, and tool-call traces) with greedy decoding (<code>T=0</code>, <code>B=1</code>, <code>max_new=192</code>, <code>k=8</code>). Each chart breaks down all six metrics; the table below it records <code>no_spec</code>, exact greedy match, and startup time.</p>
@@ -191,6 +195,8 @@
 
 <p><code>SGLang</code> prose (<code>457.00</code> tok/s) landed below its own <code>no_spec</code> prose baseline (<code>513.41</code> tok/s). <code>vLLM</code> ran with FA3 and prefix caching on; <code>SGLang</code> ran with RadixAttention on.</p>
 
+<hr>
+
 <h3 id="h200-141-gb-qwen25-7b-instruct-bf16">H200 141 GB (<code>Qwen2.5-7B-Instruct</code> BF16)</h3>
 
 <p><img src="/assets/bitspec-h200-7b-chart.png" alt="H200 7B real-trace decode throughput"></p>
@@ -229,6 +235,8 @@
 </div>
 
 <p><code>SGLang</code> prose (<code>206.44</code> tok/s) again fell below its <code>no_spec</code> prose baseline (<code>216.65</code> tok/s).</p>
+
+<hr>
 
 <h3 id="rtx-5060-ti-16-gib-qwen25-15b-instruct-bf16">RTX 5060 Ti 16 GiB (<code>Qwen2.5-1.5B-Instruct</code> BF16)</h3>
 
@@ -269,6 +277,8 @@
 
 <p>Skyfall Bitspec total startup was <code>4.24s</code> (<code>1.75s</code> init).</p>
 
+<hr>
+
 <h3 id="memory-and-model-weights">Memory and model weights</h3>
 
 <p>All three engines load the exact same BF16 model weights. <code>vLLM</code> and <code>SGLang</code> default to pre-allocating roughly <code>90%</code> of GPU VRAM for multi-user KV cache pools, which reflects serving-pool configuration rather than drafter overhead and does not affect <code>B=1</code> throughput.</p>
@@ -306,11 +316,15 @@
   </table>
 </div>
 
+<hr>
+
 <h2 id="hybrid-and-deltanet-state-rollback">Hybrid and DeltaNet state rollback</h2>
 
 <p>Pure attention models roll back rejected drafts by truncating the KV cache to the accepted prefix. Hybrid models with Gated DeltaNet layers and <code>conv1d</code> buffers (such as <code>Qwen3.5</code>) also carry recurrent state that mutates during verification and does not revert on truncation.</p>
 
 <p>For those models, Skyfall snapshots the recurrent and <code>conv1d</code> state before each verify pass. On a partial accept, it restores the snapshot and replays the accepted prefix so rejected tokens leave no trace. That path verified at <code>12/12</code> exact parity against <code>no_spec</code> decoding. Pure attention models like <code>Glimmer</code> only need KV length truncation.</p>
+
+<hr>
 
 <h2 id="scope-and-limitations">Scope and limitations</h2>
 
